@@ -45,9 +45,8 @@ private:
 
       std::cout << name << ": " << wins << " wins, " << losses << " losses "
                 << "(" << std::fixed << std::setprecision(1) << win_rate
-                << "%) "
-                << "Avg move: " << sec.count() << "s" << us.count() << "μs "
-                << "[" << total_moves << " moves]" << std::endl;
+                << "%) " << "Avg move: " << sec.count() << "s" << us.count()
+                << "μs " << "[" << total_moves << " moves]" << std::endl;
     }
   };
 

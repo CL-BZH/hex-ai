@@ -136,8 +136,9 @@ void show_help(const char* program_name)
                "(default: 1,\n"
                "                           0 disables it)\n";
   std::cout << "\nAny machine:\n";
-  std::cout << "  name                     Name used in messages and statistics "
-               "(no '_')\n";
+  std::cout
+      << "  name                     Name used in messages and statistics "
+         "(no '_')\n";
   std::cout << "\nMC Parameters:\n";
   std::cout
       << "  threads                  Number of threads (default: system)\n";
@@ -545,10 +546,9 @@ void create_machines(const std::pair<MachineConfig, MachineConfig>& configs,
       blue_machine = std::make_unique<HexMachineDummy>(board_size);
       break;
     case MachineConfig::Type::BRUTE_FORCE:
-      blue_machine =
-          std::make_unique<HexMachineBF>(board_size, configs.first.threads,
-                                         configs.first.quiet_mode,
-                                         configs.first.stats_ptr);
+      blue_machine = std::make_unique<HexMachineBF>(
+          board_size, configs.first.threads, configs.first.quiet_mode,
+          configs.first.stats_ptr);
       break;
     case MachineConfig::Type::MONTE_CARLO:
       blue_machine = std::make_unique<HexMachineMcIA>(
@@ -575,10 +575,9 @@ void create_machines(const std::pair<MachineConfig, MachineConfig>& configs,
       red_machine = std::make_unique<HexMachineDummy>(board_size);
       break;
     case MachineConfig::Type::BRUTE_FORCE:
-      red_machine =
-          std::make_unique<HexMachineBF>(board_size, configs.second.threads,
-                                         configs.second.quiet_mode,
-                                         configs.second.stats_ptr);
+      red_machine = std::make_unique<HexMachineBF>(
+          board_size, configs.second.threads, configs.second.quiet_mode,
+          configs.second.stats_ptr);
       break;
     case MachineConfig::Type::MONTE_CARLO:
       red_machine = std::make_unique<HexMachineMcIA>(

@@ -1,0 +1,8 @@
+BasedOnStyle: Google
+UseTab: Never
+TabWidth: 2
+IndentWidth: 2
+AccessModifierOffset: -2
+ColumnLimit: 80
+BreakBeforeBraces: Allman
+AllowShortFunctionsOnASingleLine: false

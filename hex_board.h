@@ -557,7 +557,6 @@ struct HexBoard
           positions.push_back({board_row, board_column});
   }
 
-
   /*
    * Check if a player identified by its 'player_id' has won the game, that is:
    *  - for the Blue player check if a path between West and East exist
