@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstring>
+#include <filesystem>
 #include <iomanip>
 #include <iostream>
 #include <map>
@@ -477,7 +478,8 @@ void create_machines(const std::pair<MachineConfig, MachineConfig>& configs,
     case MachineConfig::Type::MCTS:
       blue_machine = std::make_unique<HexMachineMCTS>(
           board_size, configs.first.threads, configs.first.quiet_mode,
-          configs.first.stats_ptr, configs.first.mcts_strategy);
+          configs.first.stats_ptr, configs.first.mcts_strategy,
+          configs.first.mcts_iterations_factor);
       break;
   }
 
@@ -503,7 +505,8 @@ void create_machines(const std::pair<MachineConfig, MachineConfig>& configs,
     case MachineConfig::Type::MCTS:
       red_machine = std::make_unique<HexMachineMCTS>(
           board_size, configs.second.threads, configs.second.quiet_mode,
-          configs.second.stats_ptr, configs.second.mcts_strategy);
+          configs.second.stats_ptr, configs.second.mcts_strategy,
+          configs.second.mcts_iterations_factor);
       break;
   }
 }
@@ -769,6 +772,7 @@ int main(int argc, char* argv[])
 
   csv_filename += "_" + date_str + ".csv";
 
+  std::filesystem::create_directories("./Data");
   stats.export_to_csv(csv_filename);
 
   if (!quiet_mode)

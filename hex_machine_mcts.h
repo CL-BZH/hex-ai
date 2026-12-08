@@ -145,8 +145,10 @@ struct HexMachineMCTS : HexMachineEngine
 
   HexMachineMCTS(uint board_size, uint threads = 1, bool quiet_mode = false,
                  HexStatistics* stats_ptr = nullptr,
-                 SelectionStrategy strategy = SelectionStrategy::VISITS)
+                 SelectionStrategy strategy = SelectionStrategy::VISITS,
+                 uint iterations_factor = 200)
       : HexMachineEngine(board_size, MachineType::MCTS, threads, stats_ptr),
+        iterations_factor(iterations_factor),
         exploration_param(get_exploration_constant(board_size)),
         root(nullptr),
         quiet_mode(quiet_mode),
@@ -222,7 +224,7 @@ struct HexMachineMCTS : HexMachineEngine
   }
 
 private:
-  static constexpr uint iterations_factor = 100;
+  uint iterations_factor;
   uint base_iterations;
 
   double exploration_param;
@@ -371,7 +373,9 @@ private:
     HexBoard board_copy(board);
 
     // Traverse down the tree using UCB1
-    while (node->fully_expanded.load(std::memory_order_relaxed) &&
+    // acquire: pairs with the release store in try_expand(), so once a node
+    // is seen as fully expanded its 'children' vector is visible and stable.
+    while (node->fully_expanded.load(std::memory_order_acquire) &&
            !node->children.empty())
     {
       node = node->best_child_by_ucb(exploration_param);
@@ -450,7 +454,7 @@ private:
       if (node->untried_moves.empty())
       {
         // No moves available - terminal node or board full
-        node->fully_expanded.store(true, std::memory_order_relaxed);
+        node->fully_expanded.store(true, std::memory_order_release);
         return {false, nullptr, false};
       }
     }
@@ -458,7 +462,7 @@ private:
     // Check if another thread already took all moves
     if (node->untried_moves.empty())
     {
-      node->fully_expanded.store(true, std::memory_order_relaxed);
+      node->fully_expanded.store(true, std::memory_order_release);
       return {false, nullptr, false};
     }
 
@@ -492,48 +496,33 @@ private:
     // Update expansion status
     if (node->untried_moves.empty())
     {
-      node->fully_expanded.store(true, std::memory_order_relaxed);
+      node->fully_expanded.store(true, std::memory_order_release);
     }
 
     return {true, child_ptr, game_end};
   }
 
+  /*
+   * Random playout.
+   * In Hex a random playout to the end of the game is equivalent to filling
+   * all the empty cells at random (alternating colours) and then checking who
+   * is connected: stones are never removed, so the first connection that
+   * appears during the playout is still there on the full board, and a full
+   * Hex board always has exactly one winner. This avoids a win check after
+   * every move. The Union-Find structures are updated by color_edges() while
+   * filling, so the final check is O(alpha(n)).
+   */
   double simulate(HexBoard& board, uint current_player, uint original_player,
                   std::mt19937& gen)
   {
-    // Get available moves
-    std::vector<std::array<uint, 2>> available;
-    HexBoard board_tmp(board);
-    board_tmp.get_all_available_position(available);
-
-    if (available.empty())
-    {
-      throw std::runtime_error("Started simulate with no available moves");
-    }
-
-    // Simulate on a copy
     HexBoard board_copy(board);
+    std::vector<uint> filled;
+    board_copy.rand_fill_board(current_player, gen, filled);
 
-    while (!available.empty())
-    {
-      std::uniform_int_distribution<size_t> dist(0, available.size() - 1);
-      size_t idx = dist(gen);
-      std::array<uint, 2> move = available[idx];
+    if (filled.empty())
+      throw std::runtime_error("Started simulate with no available moves");
 
-      bool game_end = false;
-      board_copy.select(move[0], move[1], current_player, game_end, false);
-
-      if (game_end)
-      {
-        return (current_player == original_player) ? 1.0 : 0.0;
-      }
-
-      available.erase(available.begin() + idx);
-      current_player =
-          (current_player == blue_player) ? red_player : blue_player;
-    }
-
-    throw std::runtime_error("Simulation finished without winner");
+    return board_copy.is_connected(original_player) ? 1.0 : 0.0;
   }
 
   void backpropagate(MCTSNode* node, uint original_player, double result)

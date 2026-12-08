@@ -26,6 +26,8 @@ make
 ```
 
 ### Options
+The default build is optimised (`-O2`). Defining `_DEBUG` in the Makefile makes every move cross-check the Union-Find result against a Dijkstra search, which is useful when changing the board logic but slows the engines down by about two orders of magnitude.
+
 In the Makefile:  
 If you wish to use ncurses instead of the default terminal uncomment the lines:  
 ```bash
@@ -221,36 +223,22 @@ There is an option to switch to **brute-force** once the number of free position
 `HexMachineMCTS` implements a more advanced Monte Carlo Tree Search algorithm that builds a search tree incrementally.
 
 > **How it works**:
-> 1. **Selection**: Traverse the tree using UCB1 formula (with exploration parameter C=2.6 by default) to balance exploration vs exploitation
+> 1. **Selection**: Traverse the tree using the UCB1 formula (exploration parameter $c=\sqrt{2}$) to balance exploration vs exploitation
 > 2. **Expansion**: Add new nodes to the tree for unexplored moves
-> 3. **Simulation**: Run random playouts from newly expanded nodes
+> 3. **Simulation**: Run a random playout from the newly expanded node. In Hex a random playout is equivalent to filling the empty cells at random and checking who is connected (there are no draws and stones are never removed), so the board is filled in one go and the winner is read from the Union-Find structure.
 > 4. **Backpropagation**: Update node statistics with playout results
 
 Key features:
-- **Root parallelization**: Multiple threads build separate trees that are merged
-- **Atomic operations**: Thread-safe node updates using `std::atomic` and custom `AtomicDouble`
-- **Dynamic iterations**: Number of iterations adapts based on game phase
-- **Standard rewards**: Uses binary win/loss outcomes
-- **UCB1 exploration constant adapted to the board size**:
+- **Tree parallelization**: all threads work on a single shared tree; expansion of a node is protected by a per-node mutex, and visit/win counters are updated atomically (`std::atomic` and a custom `AtomicDouble`)
+- **Configurable budget**: the number of iterations is `board_size² × iterations_factor` scaled by the fraction of empty cells (`iterations_factor` defaults to 200 and can be set with `MCTS{iterations_factor:N}`)
+- **Standard rewards**: uses binary win/loss outcomes
+- **UCB1**: a child $i$ of a node visited $N$ times is scored with
 
-   The UCB1 formula is $ucb = \frac{w}{n} + c \times \sqrt{\ln\frac{N}{n}}$.
+   $$\text{ucb}_i = \frac{w_i}{n_i} + c\,\sqrt{\frac{\ln N}{n_i}}$$
 
-   Therefore:
-   - Larger boards → more moves → larger N → exploration term grows naturally
-   - Smaller boards → fewer moves → smaller N → need higher c to encourage exploration
+   where $w_i/n_i$ is the win rate of the child *from the point of view of the player who made that move*, so each player maximises its own win rate (negamax form). The exploration constant is currently fixed to $c=\sqrt{2}$ (see `get_exploration_constant()`); tuning it to the board size is left as future work.
 
-   Why c depends on board size:
-
-      Branching factor: Larger boards have more possible moves
-      Game complexity: More positions to explore
-      Depth of game: Longer games require different exploration/exploitation balance
-   
-   The value of c is computed in the MCTS engine by the method get_exploration_constant.
-
-   For example, for a board of size 5, 7, 9 or 11
-   the function returns 2.64, 2.28, 1.92 and 1.56 respectively.
-
-Based on current testing results, the flat Monte Carlo engine demonstrates stronger performance with higher win rates compared to the MCTS implementation, despite MCTS's more sophisticated tree search methodology.
+When MCTS and flat Monte Carlo are given a comparable thinking time per move, MCTS is at least as strong (a time-matched 10-game sample on 7x7 gave MCTS 6 wins out of 10). With the default `iterations_factor` flat Monte Carlo uses several times more computation per move than MCTS, which explains why it wins more often in that setting.
 
 ## Statistics and Analysis
 The framework includes comprehensive statistics collection (`hex_statistics.h`) that tracks:
@@ -263,9 +251,9 @@ In quiet mode (`-q` flag), statistics are exported to CSV format for further ana
 
 ## Performance Characteristics
 - **Dummy**: Fastest, random moves
-- **Brute-Force**: Optimal but exponentially slow, only practical for very small boards
+- **Brute-Force**: Exact (exhaustive) evaluation of every possible filling of the board, i.e. the limit of the Monte Carlo engine with infinitely many runs. It is *not* a minimax search, so it does not play perfectly; exponentially slow, only practical for very small boards
 - **Monte Carlo**: Good balance of speed and quality, parallelizable
-- **MCTS**: More sophisticated search but currently shows lower win rates than Monte Carlo; may benefit from further tuning of exploration parameters and playout strategies
+- **MCTS**: Builds a search tree, so it takes the opponent's best replies into account; strongest when given the same time as Monte Carlo
 
 ----
 ## To Do

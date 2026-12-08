@@ -96,9 +96,9 @@ struct Position
   // Column number on the game board
   uint board_column;
   // Id of the cell on the board board_row*board_size + board_column;
-  uint cell_id;
+  uint cell_id{0};
   // Node id in the graph (board_row+1)*(board_size+2) + (board_column+1);
-  uint node_id;
+  uint node_id{0};
   // Position's quality (indicate the "chance" a selected position has to
   // lead to a winning path)
   double quality;
@@ -107,15 +107,6 @@ struct Position
 
   double avg_shortest_path_quality;
   double opponent_avg_shortest_path_quality;
-
-  Position& operator=(const Position& rhs)
-  {
-    board_row = rhs.board_row;
-    board_column = rhs.board_column;
-    avg_shortest_path_quality = rhs.avg_shortest_path_quality;
-    opponent_avg_shortest_path_quality = rhs.opponent_avg_shortest_path_quality;
-    return *this;
-  }
 
   // Overload of the '<' operator for the priority queue.
   friend bool operator<(const Position& lhs, const Position& rhs)

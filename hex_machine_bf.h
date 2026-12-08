@@ -142,7 +142,7 @@ private:
     // Then get the quality of that state for the opponent.
     double opponent_quality{0.0};
     bool opponent_winning_board{false};
-    uint missing_node_id;
+    uint missing_node_id{0};
     bool game_over{true};
 
     if (!winning_board)
@@ -178,7 +178,7 @@ private:
     if ((!winning_board) && (!opponent_winning_board))
       throw std::runtime_error{"There must be a winner"};
 
-    uint missing_cell_id;
+    uint missing_cell_id{0};
     if (game_over)
     {
       // Get the cell id on the board

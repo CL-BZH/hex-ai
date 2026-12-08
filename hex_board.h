@@ -367,8 +367,8 @@ struct HexBoard
               << std::endl;
 
           throw std::runtime_error{err.str()};
-#endif
         }
+#endif
       }
       else
       {
@@ -492,6 +492,13 @@ struct HexBoard
     std::string str{ss.str()};
 
     if (ui != nullptr) ui->draw_board(str);
+  }
+
+  // Tells if the player's two borders are connected (Union-Find query)
+  bool is_connected(uint player_id)
+  {
+    return players_uf[player_id].find(first_virtual_node) ==
+           players_uf[player_id].find(second_virtual_node);
   }
 
   // Tells if the board is full

@@ -247,8 +247,8 @@ private:
 
   struct Stats : HexMachineEngine::Stats
   {
-    std::vector<uint> player_quality_sum;
-    std::vector<uint> opponent_quality_sum;
+    std::vector<double> player_quality_sum;
+    std::vector<double> opponent_quality_sum;
 
   } results;
 

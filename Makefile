@@ -9,11 +9,12 @@
 CXX = g++
 
 # define any compile-time flags
-CXXFLAGS = -Wall -pthread -Wno-reorder -std=c++20
-#CXXFLAGS = -Wall -pthread -Wno-reorder -std=c++20 -g
+CXXFLAGS = -O2 -Wall -pthread -Wno-reorder -std=c++20
+#CXXFLAGS = -O0 -g -Wall -pthread -Wno-reorder -std=c++20
 
-# For debug code
-CPPFLAGS += -D_DEBUG
+# For debug code (cross-checks Union-Find against Dijkstra on every move:
+# very slow, use only when debugging the board logic)
+#CPPFLAGS += -D_DEBUG
 
 # For printing the connections between nodes (when _PRINT_MATRIX is not defined)
 #CPPFLAGS += -D_SHOW_EDGES
@@ -48,7 +49,7 @@ LIBS =
 # Make sure you installed it before
 # e.g. on Ubuntu: sudo apt-get install libncurses5-dev libncursesw5-dev
 # on Fedora: sudo dnf install ncurses-devel ncurses
-LIBS += -lncurses
+#LIBS += -lncurses
 
 # define the C++ source files
 SRCS = main.cpp
