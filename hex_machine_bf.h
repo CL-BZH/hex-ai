@@ -10,9 +10,17 @@
 // the second position)
 struct HexMachineBF : HexMachineEngine
 {
-  HexMachineBF(uint board_size, uint threads = 1)
-      : HexMachineEngine(board_size, MachineType::BruteForce, threads)
+  HexMachineBF(uint board_size, uint threads = 1, bool quiet_mode = false,
+               HexStatistics* stats_ptr = nullptr)
+      : HexMachineEngine(board_size, MachineType::BruteForce, threads,
+                         stats_ptr),
+        quiet_mode(quiet_mode)
   {
+  }
+
+  std::string get_name() const override
+  {
+    return label.empty() ? "BruteForce" : label;
   }
 
   // Brute-force: Test all available position
@@ -69,7 +77,7 @@ struct HexMachineBF : HexMachineEngine
     // 		<< position.quality << std::endl;
     // }
 
-    if (best_winning_quality < 0.0)
+    if ((best_winning_quality < 0.0) && !quiet_mode)
       std::cout << PlayersColors::color(machine_player_id) << " machine player"
                 << " will definitively loose whatever it does!" << std::endl;
 
@@ -78,13 +86,26 @@ struct HexMachineBF : HexMachineEngine
 
     // Stop the chrono
     auto stop{std::chrono::high_resolution_clock::now()};
-    // Print the time taken in number of seconds + microseconds
-    print_duration(start, stop);
 
-    return;
+    if (!quiet_mode)
+    {
+      // Print the time taken in number of seconds + microseconds
+      print_duration(start, stop);
+    }
+    else if (stats != nullptr)
+    {
+      auto duration{
+          std::chrono::duration_cast<std::chrono::microseconds>(stop - start)};
+      stats->record_move_time(
+          get_name() + "_" +
+              std::string(machine_player_id == blue_player ? "Blue" : "Red"),
+          duration);
+    }
   }
 
 private:
+  bool quiet_mode;
+
   std::atomic<uint> bf_task_call_count;
 
   struct Stats : HexMachineEngine::Stats

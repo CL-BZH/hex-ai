@@ -4,6 +4,7 @@
 #include <math.h>
 
 #include <atomic>
+#include <cstring>
 #include <chrono>
 #include <mutex>
 #include <thread>
@@ -146,8 +147,12 @@ struct HexMachineEngine
   // Virtual destructor
   virtual ~HexMachineEngine() = default;
 
+  // Name used in messages and statistics: the label if one was given (e.g.
+  // to tell apart two configurations of the same engine), otherwise the
+  // engine's type.
   virtual std::string get_name() const
   {
+    if (!label.empty()) return label;
     switch (machine_type)
     {
       case MachineType::MonteCarlo:
@@ -165,6 +170,14 @@ struct HexMachineEngine
 
   virtual void get_position(HexBoard& board, uint& row, uint& column,
                             uint machine_player_id) = 0;
+
+  // Give the engine a name (must not contain '_', see HexStatistics)
+  void set_label(const std::string& name)
+  {
+    if (name.find('_') != std::string::npos)
+      throw std::runtime_error{"An engine name cannot contain '_'"};
+    label = name;
+  }
 
   // Modify the number of threads to be spawned
   void set_threads(uint threads)
@@ -210,6 +223,9 @@ protected:
 
   // number of threads (Only 1 by default)
   uint threads{1};
+
+  // Optional name given by the user (see get_name())
+  std::string label;
 
   // Structure for the stats
   struct Stats

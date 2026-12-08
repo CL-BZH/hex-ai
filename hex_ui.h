@@ -287,7 +287,7 @@ struct HexUI
   {
 #ifdef _NCURSES
     wclear(inputw);
-    mvwprintw(inputw, 1, 1, sstr.str().c_str());
+    mvwprintw(inputw, 1, 1, "%s", sstr.str().c_str());
     wrefresh(inputw);
     // This one create a problem
     // wgetch(inputw);

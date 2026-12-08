@@ -146,9 +146,12 @@ struct HexMachineMCTS : HexMachineEngine
   HexMachineMCTS(uint board_size, uint threads = 1, bool quiet_mode = false,
                  HexStatistics* stats_ptr = nullptr,
                  SelectionStrategy strategy = SelectionStrategy::VISITS,
-                 uint iterations_factor = 200)
+                 uint iterations_factor = 200, uint time_ms = 0,
+                 uint virtual_loss = 1)
       : HexMachineEngine(board_size, MachineType::MCTS, threads, stats_ptr),
         iterations_factor(iterations_factor),
+        time_ms(time_ms),
+        virtual_loss(virtual_loss),
         exploration_param(get_exploration_constant(board_size)),
         root(nullptr),
         quiet_mode(quiet_mode),
@@ -164,8 +167,7 @@ struct HexMachineMCTS : HexMachineEngine
 
     // Get available moves
     std::vector<std::array<uint, 2>> available_pos;
-    HexBoard board_tmp(board);
-    board_tmp.get_all_available_position(available_pos);
+    board.get_all_available_position(available_pos);
 
     // Check for immediate winning move
     if (board.get_nb_selected_cells() >=
@@ -177,12 +179,17 @@ struct HexMachineMCTS : HexMachineEngine
     }
 
     uint iterations = get_number_iterations(board);
+    // With a time budget the search runs until the deadline instead
+    deadline = start + std::chrono::milliseconds(time_ms);
 
     if (!quiet_mode)
     {
-      std::cout << PlayersColors::color(machine_player_id) << " MCTS: Running "
-                << iterations << " iterations in " << threads << " threads"
-                << std::endl;
+      std::cout << PlayersColors::color(machine_player_id) << " MCTS: Running ";
+      if (time_ms > 0)
+        std::cout << "for " << time_ms << " ms";
+      else
+        std::cout << iterations << " iterations";
+      std::cout << " in " << threads << " threads" << std::endl;
     }
 
     // Run MCTS
@@ -220,12 +227,32 @@ struct HexMachineMCTS : HexMachineEngine
 
   std::string get_name() const override
   {
-    return "MCTS";
+    return label.empty() ? "MCTS" : label;
   }
 
 private:
   uint iterations_factor;
   uint base_iterations;
+
+  // Thinking time per move in milliseconds (0: use the iteration budget)
+  uint time_ms;
+  std::chrono::time_point<std::chrono::high_resolution_clock> deadline;
+
+  // Tell whether a thread that already ran 'done' iterations out of
+  // 'iterations' should run one more (at least one iteration is always run)
+  bool keep_searching(uint done, uint iterations) const
+  {
+    if (done == 0) return true;
+    if (time_ms > 0)
+      return std::chrono::high_resolution_clock::now() < deadline;
+    return done < iterations;
+  }
+
+  // Virtual loss: while a thread is working below a node, that node counts
+  // 'virtual_loss' extra visits with no win, so other threads see a lower
+  // win rate there and tend to explore other branches. It is removed before
+  // the real result is backpropagated. (0 disables it)
+  uint virtual_loss;
 
   double exploration_param;
   std::unique_ptr<MCTSNode> root;
@@ -322,7 +349,7 @@ private:
     if (threads == 1)
     {
       std::mt19937 gen(rd());
-      for (uint i = 0; i < iterations; ++i)
+      for (uint i = 0; keep_searching(i, iterations); ++i)
       {
         mcts_iteration(board, player_id, gen);
       }
@@ -358,7 +385,7 @@ private:
   void worker_thread(HexBoard board, uint player_id, uint iterations)
   {
     std::mt19937 gen(rd());
-    for (uint i = 0; i < iterations; ++i)
+    for (uint i = 0; keep_searching(i, iterations); ++i)
     {
       mcts_iteration(board, player_id, gen);
     }
@@ -372,6 +399,9 @@ private:
 
     HexBoard board_copy(board);
 
+    // Nodes that received a virtual loss during this iteration
+    std::vector<MCTSNode*> vl_path;
+
     // Traverse down the tree using UCB1
     // acquire: pairs with the release store in try_expand(), so once a node
     // is seen as fully expanded its 'children' vector is visible and stable.
@@ -379,6 +409,8 @@ private:
            !node->children.empty())
     {
       node = node->best_child_by_ucb(exploration_param);
+      node->visits.fetch_add(virtual_loss, std::memory_order_relaxed);
+      vl_path.push_back(node);
 
       bool game_end = false;
       if (!board_copy.select(node->board_row, node->board_column,
@@ -389,6 +421,7 @@ private:
 
       if (game_end)
       {
+        revert_virtual_loss(vl_path);
         backpropagate(node, player_id,
                       (current_player == player_id) ? 1.0 : 0.0);
         return;
@@ -411,6 +444,7 @@ private:
 
         if (game_end)
         {
+          revert_virtual_loss(vl_path);
           backpropagate(child, player_id,
                         (current_player == player_id) ? 1.0 : 0.0);
           return;
@@ -428,7 +462,14 @@ private:
     double result = simulate(board_copy, current_player, player_id, gen);
 
     // 4. BACKPROPAGATION PHASE
+    revert_virtual_loss(vl_path);
     backpropagate(node, player_id, result);
+  }
+
+  void revert_virtual_loss(const std::vector<MCTSNode*>& vl_path)
+  {
+    for (MCTSNode* n : vl_path)
+      n->visits.fetch_sub(virtual_loss, std::memory_order_relaxed);
   }
 
   // Result of expansion attempt
@@ -448,8 +489,7 @@ private:
     // Initialize untried moves if this is the first time
     if (node->untried_moves.empty() && node->children.empty())
     {
-      HexBoard board_tmp(board);
-      board_tmp.get_all_available_position(node->untried_moves);
+      board.get_all_available_position(node->untried_moves);
 
       if (node->untried_moves.empty())
       {
@@ -512,17 +552,18 @@ private:
    * every move. The Union-Find structures are updated by color_edges() while
    * filling, so the final check is O(alpha(n)).
    */
+  // Note: 'board' is the per-iteration copy made in mcts_iteration(), so it
+  // can be filled in place.
   double simulate(HexBoard& board, uint current_player, uint original_player,
                   std::mt19937& gen)
   {
-    HexBoard board_copy(board);
     std::vector<uint> filled;
-    board_copy.rand_fill_board(current_player, gen, filled);
+    board.rand_fill_board(current_player, gen, filled);
 
     if (filled.empty())
       throw std::runtime_error("Started simulate with no available moves");
 
-    return board_copy.is_connected(original_player) ? 1.0 : 0.0;
+    return board.is_connected(original_player) ? 1.0 : 0.0;
   }
 
   void backpropagate(MCTSNode* node, uint original_player, double result)

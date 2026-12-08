@@ -38,6 +38,14 @@ struct MachineConfig
   HexMachineMCTS::SelectionStrategy mcts_strategy;
   unsigned int mcts_iterations_factor;
 
+  unsigned int mcts_virtual_loss;
+
+  // Optional name shown in messages and statistics
+  std::string name;
+
+  // MCTS and MC: thinking time per move in ms (0 = use the iteration budget)
+  unsigned int time_ms;
+
   // Common
   HexStatistics* stats_ptr;
 
@@ -47,6 +55,8 @@ struct MachineConfig
         quiet_mode(false),
         mcts_strategy(HexMachineMCTS::SelectionStrategy::VISITS),
         mcts_iterations_factor(200),
+        mcts_virtual_loss(1),
+        time_ms(0),
         stats_ptr(nullptr)
   {
   }
@@ -102,6 +112,10 @@ void show_help(const char* program_name)
                "(statistics only)\n";
   std::cout << "  -r, --random-order       Randomly shuffle player order at "
                "each game\n";
+  std::cout << "  -a, --alternate          Swap colors at every game (games "
+               "1, 3, ... as given;\n"
+               "                           2, 4, ... swapped). Use an even "
+               "number of games\n";
   std::cout << "  -h, --help               Show this help message\n";
   std::cout << "\nMachine Types:\n";
   std::cout << "  HUMAN                    Human player\n";
@@ -115,12 +129,29 @@ void show_help(const char* program_name)
   std::cout
       << "  threads                  Number of threads (default: system)\n";
   std::cout << "  iterations_factor        Iterations factor (default: 200)\n";
+  std::cout << "  time_ms                  Thinking time per move in ms "
+               "(overrides\n"
+               "                           iterations_factor)\n";
+  std::cout << "  virtual_loss             Virtual loss for parallel search "
+               "(default: 1,\n"
+               "                           0 disables it)\n";
+  std::cout << "\nAny machine:\n";
+  std::cout << "  name                     Name used in messages and statistics "
+               "(no '_')\n";
+  std::cout << "\nMC Parameters:\n";
+  std::cout
+      << "  threads                  Number of threads (default: system)\n";
+  std::cout << "  time_ms                  Thinking time per move in ms "
+               "(default: number of\n"
+               "                           runs given by a bell curve)\n";
   std::cout << "\nExamples:\n";
   std::cout << "  " << program_name << " -s 11 -m MC\n";
   std::cout << "  " << program_name << " -m \"(MC, MCTS)\" -g 10 -q\n";
   std::cout << "  " << program_name
             << " -m \"MCTS{strategy:WIN_RATE,threads:8}\"\n";
   std::cout << "  " << program_name << " -m \"(DUMMY, BRUTE_FORCE)\"\n";
+  std::cout << "  " << program_name
+            << " -q -a -g 20 -m \"(MCTS{time_ms:1000}, MC{time_ms:1000})\"\n";
   std::cout
       << "  " << program_name
       << " -m MC -r           (Random order: Human vs MC or MC vs Human)\n";
@@ -247,6 +278,26 @@ MachineConfig parse_single_machine_config(const std::string& config_str,
       {
         config.mcts_iterations_factor = std::stoi(value);
       }
+      else if (key == "name" && config.type != MachineConfig::Type::HUMAN)
+      {
+        config.name = value;
+      }
+      else if (key == "virtual_loss" &&
+               config.type == MachineConfig::Type::MCTS)
+      {
+        config.mcts_virtual_loss = std::stoi(value);
+      }
+      else if (key == "time_ms" &&
+               (config.type == MachineConfig::Type::MCTS ||
+                config.type == MachineConfig::Type::MONTE_CARLO))
+      {
+        config.time_ms = std::stoi(value);
+      }
+      else
+      {
+        throw std::runtime_error("Unknown parameter '" + key + "' for " +
+                                 machine_type);
+      }
       // Note: DUMMY and BRUTE_FORCE don't have parameters in current
       // implementation
     }
@@ -283,7 +334,23 @@ std::pair<MachineConfig, MachineConfig> parse_machine_config(
   if (config_str.front() == '(' && config_str.back() == ')')
   {
     std::string inner = config_str.substr(1, config_str.length() - 2);
-    size_t comma_pos = inner.find(',');
+
+    // The separating comma is the first one outside braces (parameters
+    // inside braces are themselves separated by commas)
+    size_t comma_pos = std::string::npos;
+    int depth = 0;
+    for (size_t i = 0; i < inner.size(); ++i)
+    {
+      if (inner[i] == '{')
+        ++depth;
+      else if (inner[i] == '}')
+        --depth;
+      else if (inner[i] == ',' && depth == 0)
+      {
+        comma_pos = i;
+        break;
+      }
+    }
 
     if (comma_pos != std::string::npos)
     {
@@ -314,13 +381,14 @@ std::pair<MachineConfig, MachineConfig> parse_machine_config(
 bool parse_arguments(int argc, char* argv[], unsigned int& board_size,
                      std::pair<MachineConfig, MachineConfig>& machine_configs,
                      unsigned int& num_games, bool& quiet_mode,
-                     bool& random_order)
+                     bool& random_order, bool& alternate)
 {
   // Default values
   board_size = 7;
   num_games = 1;
   quiet_mode = false;
   random_order = false;
+  alternate = false;
   unsigned int default_threads = std::thread::hardware_concurrency();
   std::string machine_config_str = "";
 
@@ -340,6 +408,10 @@ bool parse_arguments(int argc, char* argv[], unsigned int& board_size,
     else if (arg == "-r" || arg == "--random-order")
     {
       random_order = true;
+    }
+    else if (arg == "-a" || arg == "--alternate")
+    {
+      alternate = true;
     }
     else if (arg == "-s" || arg == "--size")
     {
@@ -412,6 +484,12 @@ bool parse_arguments(int argc, char* argv[], unsigned int& board_size,
     }
   }
 
+  if (random_order && alternate)
+  {
+    std::cerr << "Error: --random-order and --alternate are exclusive\n";
+    return false;
+  }
+
   // Parse machine configuration
   try
   {
@@ -468,18 +546,21 @@ void create_machines(const std::pair<MachineConfig, MachineConfig>& configs,
       break;
     case MachineConfig::Type::BRUTE_FORCE:
       blue_machine =
-          std::make_unique<HexMachineBF>(board_size, configs.first.threads);
+          std::make_unique<HexMachineBF>(board_size, configs.first.threads,
+                                         configs.first.quiet_mode,
+                                         configs.first.stats_ptr);
       break;
     case MachineConfig::Type::MONTE_CARLO:
       blue_machine = std::make_unique<HexMachineMcIA>(
           board_size, configs.first.threads, configs.first.quiet_mode,
-          configs.first.stats_ptr);
+          configs.first.stats_ptr, configs.first.time_ms);
       break;
     case MachineConfig::Type::MCTS:
       blue_machine = std::make_unique<HexMachineMCTS>(
           board_size, configs.first.threads, configs.first.quiet_mode,
           configs.first.stats_ptr, configs.first.mcts_strategy,
-          configs.first.mcts_iterations_factor);
+          configs.first.mcts_iterations_factor, configs.first.time_ms,
+          configs.first.mcts_virtual_loss);
       break;
   }
 
@@ -495,20 +576,28 @@ void create_machines(const std::pair<MachineConfig, MachineConfig>& configs,
       break;
     case MachineConfig::Type::BRUTE_FORCE:
       red_machine =
-          std::make_unique<HexMachineBF>(board_size, configs.second.threads);
+          std::make_unique<HexMachineBF>(board_size, configs.second.threads,
+                                         configs.second.quiet_mode,
+                                         configs.second.stats_ptr);
       break;
     case MachineConfig::Type::MONTE_CARLO:
       red_machine = std::make_unique<HexMachineMcIA>(
           board_size, configs.second.threads, configs.second.quiet_mode,
-          configs.second.stats_ptr);
+          configs.second.stats_ptr, configs.second.time_ms);
       break;
     case MachineConfig::Type::MCTS:
       red_machine = std::make_unique<HexMachineMCTS>(
           board_size, configs.second.threads, configs.second.quiet_mode,
           configs.second.stats_ptr, configs.second.mcts_strategy,
-          configs.second.mcts_iterations_factor);
+          configs.second.mcts_iterations_factor, configs.second.time_ms,
+          configs.second.mcts_virtual_loss);
       break;
   }
+
+  if (blue_machine && !configs.first.name.empty())
+    blue_machine->set_label(configs.first.name);
+  if (red_machine && !configs.second.name.empty())
+    red_machine->set_label(configs.second.name);
 }
 
 // Function to get machine type name
@@ -628,13 +717,13 @@ int main(int argc, char* argv[])
 {
 #ifdef _TEST_HEX
   unsigned int board_size, num_games;
-  bool quiet_mode, random_order;
+  bool quiet_mode, random_order, alternate;
   std::pair<MachineConfig, MachineConfig> machine_configs;
   HexStatistics stats;
 
   // Parse command line arguments
   if (!parse_arguments(argc, argv, board_size, machine_configs, num_games,
-                       quiet_mode, random_order))
+                       quiet_mode, random_order, alternate))
   {
     return 1;
   }
@@ -647,10 +736,16 @@ int main(int argc, char* argv[])
   {
     auto current_configs = machine_configs;
 
-    // Randomly shuffle order if requested
-    if (random_order)
+    // Randomly shuffle order, or alternate colors, if requested
+    if (random_order || (alternate && (game % 2 == 0)))
     {
-      current_configs = shuffle_machine_configs(machine_configs);
+      if (random_order)
+        current_configs = shuffle_machine_configs(machine_configs);
+      else
+        std::swap(current_configs.first, current_configs.second);
+    }
+    if (random_order || alternate)
+    {
       if (!quiet_mode && num_games > 1)
       {
         std::cout << "Game " << game << " order: "
@@ -747,6 +842,10 @@ int main(int argc, char* argv[])
     {
       std::cout << "Player order was randomized for each game\n";
     }
+    else if (alternate)
+    {
+      std::cout << "Colors were swapped at every game\n";
+    }
   }
 
   // Generate CSV filename with configuration info
@@ -768,6 +867,10 @@ int main(int argc, char* argv[])
   if (random_order)
   {
     csv_filename += "_random";
+  }
+  else if (alternate)
+  {
+    csv_filename += "_alternate";
   }
 
   csv_filename += "_" + date_str + ".csv";

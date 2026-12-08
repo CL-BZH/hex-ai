@@ -1,6 +1,9 @@
 #ifndef HEX_MACHINE_MC_H
 #define HEX_MACHINE_MC_H
 
+#include <numeric>
+#include <queue>
+
 #include "hex_board.h"
 #include "hex_machine_engine.h"
 
@@ -9,14 +12,16 @@ struct HexMachineMcIA : HexMachineEngine
 {
   HexMachineMcIA(uint board_size,
                  uint threads = 1 /*number of thread to spawn*/,
-                 bool quiet_mode = false, HexStatistics* stats_ptr = nullptr)
+                 bool quiet_mode = false, HexStatistics* stats_ptr = nullptr,
+                 uint time_ms = 0)
       :
 #ifdef _BF_SUP
-        brute_force_machine{board_size, threads},
+        brute_force_machine{board_size, threads, quiet_mode},
 #endif
         HexMachineEngine(board_size, MachineType::MonteCarlo, threads,
                          stats_ptr),
-        quiet_mode(quiet_mode)
+        quiet_mode(quiet_mode),
+        time_ms(time_ms)
   {
   }
 
@@ -39,7 +44,7 @@ struct HexMachineMcIA : HexMachineEngine
 
   std::string get_name() const override
   {
-    return "MonteCarlo";
+    return label.empty() ? "MonteCarlo" : label;
   }
 
   /*
@@ -70,12 +75,20 @@ struct HexMachineMcIA : HexMachineEngine
 
     uint current_board_row{0};
 
+    // With a time budget, each candidate move gets the same share of it
+    uint nb_candidates{board.get_nb_available_cells()};
+    auto time_per_candidate{std::chrono::microseconds(
+        (time_ms * 1000ULL) / std::max(nb_candidates, 1u))};
+
 #ifndef _NCURSES
     if (!quiet_mode)
     {
-      std::cout << PlayersColors::color(machine_player_id) << " MC: Running "
-                << runs << " iterations in " << threads << " threads"
-                << std::endl;
+      std::cout << PlayersColors::color(machine_player_id) << " MC: Running ";
+      if (time_ms > 0)
+        std::cout << "for " << time_ms << " ms";
+      else
+        std::cout << runs << " iterations per move";
+      std::cout << " in " << threads << " threads" << std::endl;
     }
 #endif
 
@@ -140,25 +153,30 @@ struct HexMachineMcIA : HexMachineEngine
         // * Filling the remaining positions on the board by randomly
         //   distributing the blue and red cells. i.e. Run Monte-Carlo
         //   simulation (see mc_task()) for this position in multiple threads.
-        HexBoard board_tmp(board_copy);
+        if (time_ms > 0)
+          candidate_deadline =
+              std::chrono::high_resolution_clock::now() + time_per_candidate;
         spawn_threads(runs, threads, selected_node_id, machine_player_id,
-                      board_tmp);
+                      board_copy);
 
         // Update the average quality for the position from the quality that
         // each thread computed (see mc_task())
+        double total_runs{std::accumulate(results.runs_done.begin(),
+                                          results.runs_done.end(), 0.0)};
         double player_avg_quality{
             std::accumulate(results.player_quality_sum.begin(),
                             results.player_quality_sum.end(), 0.0) /
-            runs};
+            total_runs};
 
         double opponent_avg_quality{
             std::accumulate(results.opponent_quality_sum.begin(),
                             results.opponent_quality_sum.end(), 0.0) /
-            runs};
+            total_runs};
 
         // Reset for the next candidate position quality computation
         results.player_quality_sum.clear();
         results.opponent_quality_sum.clear();
+        results.runs_done.clear();
 
         // Store the position with its quality in the queue
         Position pos{current_board_row, current_board_column,
@@ -245,10 +263,17 @@ struct HexMachineMcIA : HexMachineEngine
 private:
   bool quiet_mode;
 
+  // Thinking time per move in milliseconds (0: use the bell-curve number of
+  // runs given by get_number_runs())
+  uint time_ms;
+  std::chrono::time_point<std::chrono::high_resolution_clock>
+      candidate_deadline;
+
   struct Stats : HexMachineEngine::Stats
   {
     std::vector<double> player_quality_sum;
     std::vector<double> opponent_quality_sum;
+    std::vector<uint> runs_done;
 
   } results;
 
@@ -289,7 +314,17 @@ private:
     std::vector<double> player_quality;
     std::vector<double> opponent_quality;
 
-    while (runs)
+    // With a time budget, run until the candidate's deadline (at least once)
+    uint done{0};
+    auto keep_running = [&]()
+    {
+      if (time_ms > 0)
+        return (done == 0) ||
+               (std::chrono::high_resolution_clock::now() < candidate_deadline);
+      return done < runs;
+    };
+
+    while (keep_running())
     {
       // Fill the board by randomly selecting red and blue positions among
       // the available ones
@@ -311,7 +346,7 @@ private:
       // Release the nodes for reusing the board
       board_copy->release_board_nodes(available_nodes_ids);
 
-      --runs;
+      ++done;
     }
 
     //
@@ -327,6 +362,7 @@ private:
     results.lock();
     results.player_quality_sum.push_back(player_quality_total);
     results.opponent_quality_sum.push_back(opponent_quality_total);
+    results.runs_done.push_back(done);
     results.unlock();
   }
 

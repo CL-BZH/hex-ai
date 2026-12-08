@@ -2,8 +2,10 @@
 #define HEX_BOARD_H
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <iomanip>
+#include <memory>
 #include <queue>
 #include <random>
 #include <sstream>
@@ -73,11 +75,8 @@ struct HexBoard
         board_size(size),
         board_cells(size * size),
         graph_size{(size + 2) * (size + 2)},
-        graph{graph_size, EdgeColor::Any},
         players_uf{UnionFind(std::vector<uint>{}),
-                   UnionFind(std::vector<uint>{})},
-        players_uf_backup{UnionFind(std::vector<uint>{}),
-                          UnionFind(std::vector<uint>{})}
+                   UnionFind(std::vector<uint>{})}
   // Temporary initialization
   {
     if (size < min_board_size)
@@ -96,8 +95,8 @@ struct HexBoard
     // Initialize the nodes
     init_nodes();
 
-    // Build the graph that represent the Hex game (i.e. add edges)
-    build_graph();
+    // Precompute the neighbors of each cell (shared by all copies)
+    build_neighbors();
 
     /*
      * Use Union-Find algo to detect if a path exist from one side to
@@ -121,31 +120,30 @@ struct HexBoard
         board_cells{rhs.board_cells},
         graph_size{rhs.graph_size},
         nb_selected_cells{rhs.nb_selected_cells},
-        graph{graph_size, EdgeColor::Any},
         second_virtual_node{rhs.second_virtual_node},
         ui{rhs.ui},
         players_uf{rhs.players_uf[0], rhs.players_uf[1]},
-        players_uf_backup{rhs.players_uf_backup[0], rhs.players_uf_backup[1]}
+        neighbors{rhs.neighbors}
   {
     // Copy the nodes vector
     nodes = rhs.nodes;
 
-    // Copy the original graph in this one
-    copy_graph(rhs.graph);
+    // The colored graph is not copied: it is a cache derived from 'nodes'
+    // and is rebuilt only if this copy ever needs it (see get_graph()).
+    // Most copies (e.g. MCTS playouts) only use the Union-Find structures.
 
     owner_hex = rhs.owner_hex;
   }
 
+  // Release a cell (i.e. make it available again).
+  // A Union-Find structure cannot "un-merge", so the owner's Union-Find is
+  // rebuilt from the cells it still owns.
   void release_board_node(uint node_id)
   {
-    // Clear edges color
-    uncolor_edges(node_id);
-
-    // release the node
-    set_node_value(node_id, NodeValue::AVAILABLE);
-
-    // Decrease by 1 the total number of selected cells
-    --nb_selected_cells;
+    uint owner{static_cast<uint>(nodes[node_id].value)};
+    release_node_only(node_id);
+    if ((owner == blue_player) || (owner == red_player))
+      rebuild_union_find(owner);
   }
 
   void release_board_node(uint board_row, uint board_column)
@@ -156,12 +154,13 @@ struct HexBoard
     release_board_node(node_id);
   }
 
+  // Release several cells at once (the Union-Find structures are rebuilt
+  // only once at the end)
   void release_board_nodes(std::vector<uint>& nodes_ids)
   {
-    for (auto node_id : nodes_ids)
-    {
-      release_board_node(node_id);
-    }
+    for (auto node_id : nodes_ids) release_node_only(node_id);
+    rebuild_union_find(blue_player);
+    rebuild_union_find(red_player);
   }
 
   void fill_with_color(uint player_id,
@@ -196,7 +195,7 @@ struct HexBoard
     // Get index of all available positions
     for (uint node_row{1}; node_row < board_size + 1; ++node_row)
     {
-      for (uint node_column{1}; node_column < board_size + 2; ++node_column)
+      for (uint node_column{1}; node_column < board_size + 1; ++node_column)
       {
         node_id = node_row * (board_size + 2) + node_column;
         if (is_node_available(node_id))
@@ -227,7 +226,7 @@ struct HexBoard
     // Get index of all available positions
     for (uint node_row{1}; node_row < board_size + 1; ++node_row)
     {
-      for (uint node_column{1}; node_column < board_size + 2; ++node_column)
+      for (uint node_column{1}; node_column < board_size + 1; ++node_column)
       {
         node_id = node_row * (board_size + 2) + node_column;
         if (is_node_available(node_id))
@@ -547,26 +546,17 @@ struct HexBoard
     return false;
   }
 
-  void get_all_available_position(std::vector<std::array<uint, 2>>& positions)
+  // Get all the empty cells (the board is not modified)
+  void get_all_available_position(
+      std::vector<std::array<uint, 2>>& positions) const
   {
-    bool game_end{false};
-    uint board_row{0};
-    uint board_column{0};
-
-    for (; board_row < board_size; ++board_row)
-    {
-      for (; board_column < board_size; ++board_column)
-      {
-        // force "game_end" to false
-        game_end = false;
-        if (get_first_available_position(board_row, board_column, 0, game_end))
+    for (uint board_row{0}; board_row < board_size; ++board_row)
+      for (uint board_column{0}; board_column < board_size; ++board_column)
+        if (is_node_available((board_row + 1) * (board_size + 2) +
+                              board_column + 1))
           positions.push_back({board_row, board_column});
-        // Try next column in the current line
-      }
-      board_column = 0;
-      // Try next line
-    }
   }
+
 
   /*
    * Check if a player identified by its 'player_id' has won the game, that is:
@@ -608,7 +598,7 @@ struct HexBoard
         Node west_node{west_node_id};
 
         // Find all shortest paths from the west node to any east node
-        DijkstraShortestPath<ColoredGraph<EdgeColor>> dsp{graph};
+        DijkstraShortestPath<ColoredGraph<EdgeColor>> dsp{get_graph()};
         std::vector<Node> parents{dsp.get_shortest_paths(west_node, &color)};
 
         // For all the nodes on the east side check if there is a path from
@@ -659,7 +649,7 @@ struct HexBoard
         Node north_node{north_node_id};
 
         // Find all shortest paths from the north node to any south node
-        DijkstraShortestPath<ColoredGraph<EdgeColor>> dsp{graph};
+        DijkstraShortestPath<ColoredGraph<EdgeColor>> dsp{get_graph()};
         std::vector<Node> parents{dsp.get_shortest_paths(north_node, &color)};
 
         // For all the nodes on the south side check if there is a path from
@@ -764,23 +754,6 @@ struct HexBoard
     return board_id;
   }
 
-  // Save the current state of a player's UnionFind
-  void save_union_find_state(uint player_id)
-  {
-    if (player_id >= max_players) throw std::runtime_error("Invalid player ID");
-
-    // Create a deep copy of the current UnionFind state
-    players_uf_backup[player_id] = players_uf[player_id];
-  }
-
-  // Restore the UnionFind state for a player
-  void restore_union_find_state(uint player_id)
-  {
-    if (player_id >= max_players) throw std::runtime_error("Invalid player ID");
-
-    players_uf[player_id] = players_uf_backup[player_id];
-  }
-
   // Check if a move would win the game without modifying the board state
   bool would_win(uint board_row, uint board_column, uint player_id) const
   {
@@ -831,7 +804,14 @@ private:
   // The graph that represent the game
   // The graph object represent the topology of the graph (edges between nodes).
   // No node is actually stored in the graph. (see Graph class in graph.h)
-  ColoredGraph<EdgeColor> graph;
+  // It is only needed for shortest paths (has_won()), so it is built lazily
+  // from 'nodes' by get_graph() and then kept up to date incrementally.
+  // A null pointer means "not built yet".
+  std::unique_ptr<ColoredGraph<EdgeColor>> graph;
+
+  // neighbors[node_id] lists the on-board neighbors of an on-board node.
+  // It only depends on the board size, so it is shared by all copies.
+  std::shared_ptr<const std::vector<std::vector<uint>>> neighbors;
 
   // Store the nodes. I use a trick to make life easier for the addition of the
   // nodes' edges. I add one layer of cells around the board. The nodes
@@ -848,10 +828,8 @@ private:
   // Object for the Union-Find Algo. Each player has its subsets.
   UnionFind players_uf[2];
   uint first_virtual_node{0};
-  uint second_virtual_node{std::numeric_limits<uint>::infinity()};
-
-  // Backup storage for UnionFind states
-  UnionFind players_uf_backup[2];
+  // Set in get_uf_nodes() (just after the last cell's node id)
+  uint second_virtual_node{0};
 
   // Method to get machine type for a player
   std::string get_player_machine_type(uint player_id) const;
@@ -901,13 +879,13 @@ private:
   }
 
   // Tell if a node is available
-  bool is_node_available(uint node_id)
+  bool is_node_available(uint node_id) const
   {
     return nodes[node_id].value == static_cast<double>(NodeValue::AVAILABLE);
   }
 
   // Tell if a node is on the board or surrounding it
-  bool is_on_board(uint node_id)
+  bool is_on_board(uint node_id) const
   {
     return nodes[node_id].value != static_cast<double>(NodeValue::OUTSIDE);
   }
@@ -917,50 +895,68 @@ private:
     return is_on_board(node_id);
   }
 
-  // Build the graph representing the board, such that each internal hexagon
-  // (a node) has six neighbors (so each node would have 6 edges). And the top
-  // left corner hexagon and the bottom right corner hexagon have two neighbors,
-  // the top right corner hexagon and the bottom left corner hexagon have three
-  // neighbors and a non-corner board's edge has 4 neighbors.
-  void build_graph()
+  // Build the neighbor table: each internal hexagon has six neighbors, the
+  // top left and bottom right corners have two, the top right and bottom left
+  // corners have three and a non-corner border cell has four.
+  // With (row, column) node coordinates the neighbors of (r, c) are
+  // (r, c-1), (r, c+1), (r-1, c), (r-1, c+1), (r+1, c-1) and (r+1, c).
+  void build_neighbors()
   {
-    // A position on the board is represented by a unique pair (row, column)
-    // which gives a node id in the graph. row and column for valid nodes (i.e
-    // the nodes that are on the board) are in [1, board_size]
+    static constexpr int offsets[6][2]{{0, -1}, {0, 1},  {-1, 0},
+                                       {-1, 1}, {1, -1}, {1, 0}};
+    auto table = std::make_shared<std::vector<std::vector<uint>>>(graph_size);
     for (uint row{1}; row < board_size + 1; ++row)
     {
       for (uint column{1}; column < board_size + 1; ++column)
       {
         uint node_id{row * (board_size + 2) + column};
-        uint neighbor_id;
-        uint neighbor_row;
-        uint neighbor_col;
-        for (int row_offset{0}; row_offset < 2; ++row_offset)
+        for (const auto& offset : offsets)
         {
-          for (int col_offset{-1}; col_offset < 2; ++col_offset)
-          {
-            // Get the row and column of the surrounding nodes
-            if (row_offset == col_offset) continue;
-            neighbor_row = row + row_offset;
-            neighbor_col = column + col_offset;
-            neighbor_id = neighbor_row * (board_size + 2) + neighbor_col;
-            if (neighbor_id == node_id - 1)
-              continue;  // This edge was already added
-            if (is_on_board(neighbor_id))
-            {
-              // The neighbor node is on the board so we can add an edge
-              graph.add_edge(nodes[node_id], nodes[neighbor_id], 1);
-            }
-          }
+          uint neighbor_id{(row + offset[0]) * (board_size + 2) + column +
+                           offset[1]};
+          if (is_on_board(neighbor_id))
+            (*table)[node_id].push_back(neighbor_id);
         }
       }
     }
+    neighbors = std::move(table);
   }
 
-  void copy_graph(const ColoredGraph<EdgeColor>& graph_to_copy)
+  // Get the colored graph, building it from the cells' owners if needed
+  ColoredGraph<EdgeColor>& get_graph()
   {
-    build_graph();
-    graph.set_edges_colors(graph_to_copy.get_edges_colors());
+    if (!graph)
+    {
+      graph =
+          std::make_unique<ColoredGraph<EdgeColor>>(graph_size, EdgeColor::Any);
+      for (uint row{1}; row < board_size + 1; ++row)
+      {
+        for (uint column{1}; column < board_size + 1; ++column)
+        {
+          uint node_id{row * (board_size + 2) + column};
+          for (auto neighbor_id : (*neighbors)[node_id])
+            if (neighbor_id > node_id)  // add each edge once
+              graph->add_edge(nodes[node_id], nodes[neighbor_id], 1);
+        }
+      }
+      // Color the edges between cells owned by the same player
+      for (uint row{1}; row < board_size + 1; ++row)
+      {
+        for (uint column{1}; column < board_size + 1; ++column)
+        {
+          uint node_id{row * (board_size + 2) + column};
+          double owner{nodes[node_id].value};
+          if ((owner != static_cast<double>(blue_player)) &&
+              (owner != static_cast<double>(red_player)))
+            continue;
+          EdgeColor color{static_cast<EdgeColor>(static_cast<uint>(owner))};
+          for (auto neighbor_id : (*neighbors)[node_id])
+            if ((neighbor_id > node_id) && (nodes[neighbor_id].value == owner))
+              graph->set_edge_color(nodes[node_id], nodes[neighbor_id], color);
+        }
+      }
+    }
+    return *graph;
   }
 
   // Helper function to represent the board's cells
@@ -1006,6 +1002,22 @@ private:
    *  => Edge between node (1, 0) and node (1, 1) and edge between node (1, 1)
    *  and node (0, 2) are given the color Blue.
    */
+  // Connect a cell to the virtual node(s) of the border(s) it touches
+  void merge_with_borders(uint node_id, uint player_id)
+  {
+    uint board_row;
+    uint board_col;
+    if (!get_onboard_row_column(node_id, board_row, board_col))
+      throw std::runtime_error{"node outside the board"};
+
+    // Blue connects West-East (columns), Red connects North-South (rows)
+    uint coordinate{(player_id == blue_player) ? board_col : board_row};
+    if (coordinate == 0)
+      players_uf[player_id].merge(node_id, first_virtual_node);
+    if (coordinate == board_size - 1)
+      players_uf[player_id].merge(node_id, second_virtual_node);
+  }
+
   void color_edges(uint node_id, uint player_id)
   {
     if (!is_on_board(node_id))
@@ -1015,56 +1027,18 @@ private:
       throw std::runtime_error{err.str()};
     }
 
-    std::vector<std::pair<uint, double>> neighbors;
-    graph.get_neighbors(node_id, neighbors);
+    merge_with_borders(node_id, player_id);
 
-    uint board_row;
-    uint board_col;
-    if (!get_onboard_row_column(node_id, board_row, board_col))
-      throw std::runtime_error{"node outside the board"};
-
-    if (player_id == blue_player)
+    for (auto neighbor_id : (*neighbors)[node_id])
     {
-      if (board_col == 0)
-      {
-        players_uf[player_id].merge(node_id, first_virtual_node);
-      }
-      else if (board_col == board_size - 1)
-      {
-        players_uf[player_id].merge(node_id, second_virtual_node);
-      }
-    }
-    else
-    {
-      if (board_row == 0)
-      {
-        players_uf[player_id].merge(node_id, first_virtual_node);
-      }
-      else if (board_row == board_size - 1)
-      {
-        players_uf[player_id].merge(node_id, second_virtual_node);
-      }
-    }
-
-    for (auto neighbor : neighbors)
-    {
-      uint neighbor_id{neighbor.first};
-
-      if (!is_on_board(neighbor_id))
-      {
-        std::stringstream err;
-        err << "color_edges(" << node_id << ") neighbor_id: " << neighbor_id
-            << " not on board" << std::endl;
-        throw std::runtime_error{err.str()};
-      }
-
       if (nodes[neighbor_id].value == static_cast<double>(player_id))
       {
         // The adjacent node belongs to the same player
-        // Color the edge
-        EdgeColor color{static_cast<EdgeColor>(player_id)};
-        graph.set_edge_color(nodes[node_id], nodes[neighbor_id], color);
         players_uf[player_id].merge(node_id, neighbor_id);
+        // Color the edge (only if the graph was built, see get_graph())
+        if (graph)
+          graph->set_edge_color(nodes[node_id], nodes[neighbor_id],
+                                static_cast<EdgeColor>(player_id));
       }
     }
   }
@@ -1078,22 +1052,41 @@ private:
       throw std::runtime_error{err.str()};
     }
 
-    std::vector<std::pair<uint, double>> neighbors;
+    if (!graph) return;
 
-    graph.get_neighbors(node_id, neighbors);
-    for (auto neighbor : neighbors)
+    for (auto neighbor_id : (*neighbors)[node_id])
+      graph->set_edge_color(nodes[node_id], nodes[neighbor_id], EdgeColor::Any);
+  }
+
+  // Make a cell available again without touching the Union-Find structures
+  void release_node_only(uint node_id)
+  {
+    // Clear edges color
+    uncolor_edges(node_id);
+
+    // release the node
+    set_node_value(node_id, NodeValue::AVAILABLE);
+
+    // Decrease by 1 the total number of selected cells
+    --nb_selected_cells;
+  }
+
+  // Rebuild a player's Union-Find from the cells he owns
+  void rebuild_union_find(uint player_id)
+  {
+    players_uf[player_id].reset();
+    const double owner{static_cast<double>(player_id)};
+    for (uint row{1}; row < board_size + 1; ++row)
     {
-      uint neighbor_id{neighbor.first};
-      if (!is_on_board(neighbor_id))
+      for (uint column{1}; column < board_size + 1; ++column)
       {
-        std::stringstream err;
-        err << "uncolor_edges(" << node_id << ") neighbor_id: " << neighbor_id
-            << " not on board" << std::endl;
-        throw std::runtime_error{err.str()};
+        uint node_id{row * (board_size + 2) + column};
+        if (nodes[node_id].value != owner) continue;
+        merge_with_borders(node_id, player_id);
+        for (auto neighbor_id : (*neighbors)[node_id])
+          if ((neighbor_id > node_id) && (nodes[neighbor_id].value == owner))
+            players_uf[player_id].merge(node_id, neighbor_id);
       }
-
-      // Uncolor the edge
-      graph.set_edge_color(nodes[node_id], nodes[neighbor_id], EdgeColor::Any);
     }
   }
 };

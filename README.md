@@ -112,27 +112,34 @@ The program supports several command-line options for automated testing and benc
 
 ```bash
 # Human vs Dummy AI
-./hex_game -m DUMMY
+./hex -m DUMMY
 
 # Dummy vs Brute Force
-./hex_game -m "(DUMMY, BRUTE_FORCE)"
+./hex -m "(DUMMY, BRUTE_FORCE)"
 
 # Brute Force vs Monte Carlo
-./hex_game -m "(BRUTE_FORCE, MC)"
+./hex -m "(BRUTE_FORCE, MC)"
 
 # Monte-Carlo vs Monte-Carlo Tree Search
 # with selection strategy for MCTS set to WIN_RATE
-./hex_game -m "(MC, MCTS{strategy:WIN_RATE})"
+./hex -m "(MC, MCTS{strategy:WIN_RATE})"
 
 # 5 games with different AIs: (MC and MCTS)
 # with 4 threads for MC and 7 threads for MCTS
-./hex_game -g 5 -t 4 -m "(MCTS{threads:7}, MONTE_CARLO)"
+./hex -g 5 -t 4 -m "(MCTS{threads:7}, MONTE_CARLO)"
 
 # Human vs Monte-Carlo AI on 11x11 board, 4 threads
-./hex -s 11 -m \"MC{threads:4}
+./hex -s 11 -m "MC{threads:4}"
 
 # Benchmark: 100 AI vs AI games on 7x7 board
-./hex -s 7 -g 100 -q -m "(MCTS, MONTE_CARLO)"      
+./hex -s 7 -g 100 -q -m "(MCTS, MONTE_CARLO)"
+
+# Fair benchmark: same thinking time per move (500 ms) and colors swapped
+# at every game
+./hex -s 7 -g 20 -q -a -m "(MCTS{time_ms:500}, MC{time_ms:500})"
+
+# Compare two configurations of the same engine (names appear in the stats)
+./hex -s 7 -g 20 -q -a -m "(MCTS{time_ms:300,name:VL}, MCTS{time_ms:300,virtual_loss:0,name:noVL})"
 ```
 
 Available options:
@@ -140,6 +147,8 @@ Available options:
 - `-t, --threads THREADS` - Default threads for AI (default: hardware_concurrency)
 - `-g, --games GAMES` - Number of games to play (default: 1)
 - `-q, --quiet` - Quiet mode - disable most output (statistics only)
+- `-a, --alternate` - Swap colors at every game (games 1, 3, ... as given, games 2, 4, ... swapped). Blue always moves first, which is a big advantage in Hex, so use this with an even number of games when comparing engines
+- `-r, --random-order` - Randomly choose the colors at each game (cannot be combined with `-a`)
 - `-m, --machines CONFIG` - Machine configuration (default: HUMAN,HUMAN)
    Examples:
    - MC                    (Human vs Monte Carlo AI)
@@ -148,6 +157,12 @@ Available options:
    - BRUTE_FORCE           (Human vs Brute Force AI)
    - (MC, MCTS)            (MC AI vs MCTS AI)
    - (MCTS{strategy:WIN_RATE}, MC{threads:4})
+   - (MCTS{strategy:WIN_RATE,time_ms:1000}, MC{time_ms:1000})
+
+   Engine parameters (inside braces, separated by commas):
+   - any engine: `threads:N`, `name:NAME` (name used in messages and statistics, no `_`)
+   - MCTS: `strategy:VISITS|WIN_RATE`, `iterations_factor:N` (default 200), `time_ms:N` (thinking time per move, overrides `iterations_factor`), `virtual_loss:N` (default 1, 0 disables it)
+   - MC: `time_ms:N` (thinking time per move, overrides the bell-curve number of runs)
 - `-h, --help` - Show help message
 
 In quiet mode, the program collects detailed statistics about engine performance including win rates, move times, and efficiency metrics, which are exported to CSV for analysis.
@@ -175,8 +190,15 @@ Some of the main methods are:
 
 `select()` is in charge of the reservation of a cell on the board. It will prompt the player to select a position until she/he selects an empty cell on the board.  
 `draw_board()` is in charge of drawing the board on the terminal.  
-`has_won()` controls if the current player built a path from one side to the other. It uses the Dijkstra shortest path algorithm implemented in `shortest_path.h`. The algorithm is ran on a colored graph that represents the board.  
+`has_won()` controls if the current player built a path from one side to the other. It uses the Dijkstra shortest path algorithm implemented in `shortestpath.h`. The algorithm is ran on a colored graph that represents the board.  
 > Explanation on why I use a shortest path algorithm to find a winner will be given below.  
+
+During the game (and in the engines' simulations) the end of the game is detected with a **Union-Find** structure per player (`unionfind.h`): each player's stones are merged with their same-colored neighbors and with two virtual nodes standing for the player's two borders, so the player has won as soon as the two virtual nodes are in the same set. The shortest paths are only needed to display the winning path and to compute the Monte Carlo *quality* score.
+
+Implementation notes on performance (the engines copy the board a lot):
+- the neighbors of each cell are precomputed once and shared by all copies of a board;
+- the colored graph used by Dijkstra is a cache built from the cells' owners only when `has_won()` needs it, so copies that never call `has_won()` (e.g. all MCTS playouts) never build it;
+- the Union-Find structures are plain arrays indexed by node id. Since a Union-Find cannot "un-merge", releasing cells (`release_board_node(s)()`) rebuilds the owner's structure from the stones still on the board.
 
 The `HexMachineEngine` class is the interface for machine engines.  
 All machine engines inherit from `HexMachineEngine` and they define the algorithms that the **machine player** (i.e. the computer) uses to play the game. Currently there are four engines:
@@ -214,7 +236,7 @@ For each available position:
 > * Compute winning probability: `player_quality / (player_quality + opponent_quality)`
 > * Select position with highest winning probability
 
-The number of Monte Carlo runs is dynamically adjusted using a bell curve based on board size and available cells, with more runs during critical mid-game positions.
+The number of Monte Carlo runs is dynamically adjusted using a bell curve of the number of available cells, centered at 7/8 of the cells (i.e. just after the opening, when there are still many candidate moves) and floored at 100 runs per candidate. Alternatively a fixed thinking time per move can be given (`MC{time_ms:N}`); it is then shared equally between the candidate moves.
 
 > **Note**:  
 There is an option to switch to **brute-force** once the number of free positions is below a certain limit (`_BF_SUP`).
@@ -230,7 +252,8 @@ There is an option to switch to **brute-force** once the number of free position
 
 Key features:
 - **Tree parallelization**: all threads work on a single shared tree; expansion of a node is protected by a per-node mutex, and visit/win counters are updated atomically (`std::atomic` and a custom `AtomicDouble`)
-- **Configurable budget**: the number of iterations is `board_size² × iterations_factor` scaled by the fraction of empty cells (`iterations_factor` defaults to 200 and can be set with `MCTS{iterations_factor:N}`)
+- **Virtual loss**: when a thread goes down through a node, that node temporarily counts one extra visit with no win (`virtual_loss`, default 1). Other threads then see a lower win rate there and explore other branches instead of all following the same path; the virtual loss is removed before the real result is backpropagated
+- **Configurable budget**: the number of iterations is `board_size² × iterations_factor` scaled by the fraction of empty cells (`iterations_factor` defaults to 200 and can be set with `MCTS{iterations_factor:N}`), or the search runs for a fixed time per move (`MCTS{time_ms:N}`)
 - **Standard rewards**: uses binary win/loss outcomes
 - **UCB1**: a child $i$ of a node visited $N$ times is scored with
 
@@ -238,7 +261,11 @@ Key features:
 
    where $w_i/n_i$ is the win rate of the child *from the point of view of the player who made that move*, so each player maximises its own win rate (negamax form). The exploration constant is currently fixed to $c=\sqrt{2}$ (see `get_exploration_constant()`); tuning it to the board size is left as future work.
 
-When MCTS and flat Monte Carlo are given a comparable thinking time per move, MCTS is at least as strong (a time-matched 10-game sample on 7x7 gave MCTS 6 wins out of 10). With the default `iterations_factor` flat Monte Carlo uses several times more computation per move than MCTS, which explains why it wins more often in that setting.
+When MCTS and flat Monte Carlo are given the same thinking time per move, MCTS is clearly stronger: on 7x7 with 500 ms per move and colors swapped at every game, MCTS won 18 games out of 20 (9 out of 10 with each color):
+```bash
+./hex -s 7 -g 20 -q -a -t 2 -m "(MCTS{time_ms:500}, MC{time_ms:500})"
+```
+With the default budgets (no `time_ms`) flat Monte Carlo thinks much longer per move than MCTS, so compare engines with `time_ms` and `-a`.
 
 ## Statistics and Analysis
 The framework includes comprehensive statistics collection (`hex_statistics.h`) that tracks:
@@ -261,5 +288,4 @@ In quiet mode (`-q` flag), statistics are exported to CSV format for further ana
 - AlphaZero: policy/value network guiding MCTS (PUCT), trained by self-play
 - Add opening book support
 - Implement transposition tables for graph isomorphism
-```
 
