@@ -60,23 +60,41 @@ OBJS = $(SRCS:.cpp=.o)
 # define the executable file 
 MAIN = hex
 
+# AlphaZero training program and test programs (see Tests/)
+AZ_TRAIN = alphazero_train
+AZ_TEST = Tests/test_alphazero
+AZ_ORACLE = alphazero_oracle
+
 #
 # The following part of the makefile is generic
 
-.PHONY: depend clean
+.PHONY: depend clean test
 
-all:    $(MAIN)
+all:    $(MAIN) $(AZ_TRAIN)
 
 $(MAIN): $(OBJS) 
 	$(CXX) $(CXXFLAGS) $(CPPFLAGS) $(INCLUDES) -o $(MAIN) $(OBJS) $(LFLAGS) $(LIBS)
+
+$(AZ_TRAIN): alphazero_train.cpp
+	$(CXX) $(CXXFLAGS) $(INCLUDES) -MMD -o $@ $< $(LFLAGS)
+
+$(AZ_ORACLE): Tests/alphazero_oracle.cpp
+	$(CXX) $(CXXFLAGS) $(INCLUDES) -I. -MMD -o $@ $< $(LFLAGS)
+
+$(AZ_TEST): Tests/test_alphazero.cpp
+	$(CXX) $(CXXFLAGS) $(INCLUDES) -I. -MMD -o $@ $< $(LFLAGS)
+
+# Network gradients, board encoding, tree search and solver checks
+test: $(AZ_TEST)
+	./$(AZ_TEST)
 
 .cpp.o:
 	$(CXX) $(CXXFLAGS) $(CPPFLAGS) $(CFLAGS) $(INCLUDES) -c -MMD $<  -o $@ 
 
 clean:
-	$(RM) *.o *.d *~ $(MAIN)
+	$(RM) *.o *.d Tests/*.d *~ $(MAIN) $(AZ_TRAIN) $(AZ_TEST) $(AZ_ORACLE)
 
 depend: $(SRCS)
 	makedepend $(INCLUDES) $^
 
--include *.d
+-include *.d Tests/*.d

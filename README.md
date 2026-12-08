@@ -3,12 +3,13 @@ This repository contains code I wrote for the course [C++ For C Programmers, Par
 
 The purpose is to implement the [Hex game](https://en.wikipedia.org/wiki/Hex_(board_game)) where two human players can play against each other or a human plays against the machine or the machine plays against itself.
 
-For the machine to play, I implemented 4 methods in what I call machine engines:  
+For the machine to play, I implemented 5 methods in what I call machine engines:  
 The engines are named:
 - `HexMachineDummy` - Random moves
 - `HexMachineBF` - Brute-force search
 - `HexMachineMcIA` - Monte Carlo simulation
 - `HexMachineMCTS` - Monte Carlo Tree Search
+- `HexMachineAlphaZero` - Tree search guided by a neural network trained by self-play (see the [AlphaZero](#alphazero) section)
 
 > Examples are given in `main.cpp` on how to select the machine engine(s).
 
@@ -22,7 +23,8 @@ make clean
 
 ### Build
 ```bash
-make
+make         # builds the game (hex) and the AlphaZero trainer (alphazero_train)
+make test    # AlphaZero tests (network gradients, encoding, tree search)
 ```
 
 ### Options
@@ -281,11 +283,82 @@ In quiet mode (`-q` flag), statistics are exported to CSV format for further ana
 - **Brute-Force**: Exact (exhaustive) evaluation of every possible filling of the board, i.e. the limit of the Monte Carlo engine with infinitely many runs. It is *not* a minimax search, so it does not play perfectly; exponentially slow, only practical for very small boards
 - **Monte Carlo**: Good balance of speed and quality, parallelizable
 - **MCTS**: Builds a search tree, so it takes the opponent's best replies into account; strongest when given the same time as Monte Carlo
+- **AlphaZero**: Needs a trained model for the board size; each simulation costs a network evaluation (about 3,600 per second on one core for the 5x5 model), but the network's priors and values make each simulation far more useful than a random playout
+
+## AlphaZero
+`HexMachineAlphaZero` replaces the random playouts of MCTS by a neural network that, for a position, returns
+- a **policy** $p(a\mid s)$: a probability for each empty cell, used as prior to guide the search;
+- a **value** $v(s)\in[-1,1]$: the expected result for the player to move.
+
+The network is trained only by playing against itself (self-play), as in [AlphaZero](https://arxiv.org/abs/1712.01815). Everything is plain C++20, with no machine learning library.
+
+### Usage
+```bash
+make
+# Train a 5x5 model (20-25 minutes on 2 cores with these settings)
+./alphazero_train -s 5 -i 60 -g 60 --sims 120 --temp-moves 6 --steps 150 \
+                  --buffer 30000 -o Models/my_5x5.bin
+./alphazero_train --help              # all options (network size, Adam, evaluation, ...)
+./alphazero_train -r Models/my_5x5.bin -o Models/my_5x5.bin -i 20   # continue training
+
+# Play against it, or let it play against MCTS
+./hex -s 5 -m "ALPHAZERO{model:Models/alphazero_5x5.bin}"
+./hex -s 5 -g 20 -q -a -t 1 -m "(AZ{model:Models/alphazero_5x5.bin,time_ms:30}, MCTS{time_ms:30})"
+```
+Engine parameters: `model` (required), `simulations` (default 400), `time_ms` (overrides `simulations`), `c_puct` (default 1.5), `threads` (independent searches whose root visit counts are added).
+A model only plays on the board size it was trained for. Two models are provided in `Models/`: `alphazero_4x4.bin` and `alphazero_5x5.bin`.
+
+### Files
+| File | Content |
+|---|---|
+| `hex_neural_network.h` | The network (forward and backward passes) and the Adam optimiser |
+| `hex_alphazero.h` | Board encoding, evaluators and the PUCT tree search |
+| `hex_machine_alphazero.h` | The game engine (`HexMachineEngine` interface) |
+| `hex_alphazero_trainer.h`, `alphazero_train.cpp` | Self-play training |
+| `Tests/test_alphazero.cpp` | `make test`: gradient check, encoding and search tests, solver sanity checks |
+| `Tests/hex_solver.h`, `Tests/alphazero_oracle.cpp` | Exact solver for boards up to 4x4, and `make alphazero_oracle`: compares a model's moves with perfect play |
+
+### How it works
+**One network for both colors.** Blue connects West-East and Red North-South. Transposing the board, $(r,c)\mapsto(c,r)$, preserves the Hex adjacency and exchanges the two goals. So the position is always given to the network from the point of view of the player to move, transposed when Red is to move: the player to move always connects West-East.
+
+**Input.** 4 planes per cell: stones of the player to move, stones of the opponent, empty cells, and a constant plane of ones (outside the board the input is zero, so this plane lets the network see the borders).
+
+**Network.** A small residual network. Its convolutions are *hexagonal*: the kernel covers a cell and its 6 neighbours on the Hex board (7 weights per input/output channel pair) instead of a 3x3 square. The trunk (one convolution then residual blocks) is followed by a policy head (1x1 convolution, fully connected layer, softmax over the empty cells) and a value head (1x1 convolution, two fully connected layers, $\tanh$). The provided 5x5 model has 32 channels and 2 residual blocks (32,831 parameters). The gradients are computed by hand and checked against finite differences by `make test`.
+
+**Search (PUCT).** Each node stores $N$ (visits) and $W$ (sum of values) from the point of view of the player who made the move leading to it, as in `HexMachineMCTS`. At a node visited $N$ times the search goes to the child maximizing
+$$Q(a) + c_{puct}\,P(a)\,\frac{\sqrt{N}}{1+N(a)},\qquad Q(a)=\frac{W(a)}{N(a)}$$
+where $P(a)$ is the network's prior. A new leaf is evaluated by the network, whose value $v$ is for the player to move there, i.e. $-v$ for the player who moved to the leaf; a winning move gives $+1$. The value then changes sign at each level during the backup. The move played is the most visited one.
+
+**Training.** Each iteration:
+1. *Self-play*: the current network plays games against itself. At each move a search runs (with Dirichlet noise on the root priors), and for the first moves the move is sampled in proportion to the visit counts so that games differ. Each position gives an example $(s,\pi,z)$: the position, the normalised visit counts $\pi$ (the search's improved policy) and the final result $z=\pm1$ for the player to move. The example is also added rotated by 180 degrees, a symmetry of Hex.
+2. The examples go into a replay buffer holding the most recent ones.
+3. *Training*: mini-batches drawn from the buffer, loss $-\sum_a \pi(a)\log p(a\mid s) + (z-v(s))^2$, Adam with weight decay.
+4. The model is saved, and regularly evaluated against `HexMachineMCTS`.
+
+### Results
+On **4x4** the exact solver gives the perfect move, so the model can be checked against perfect play: in 219 random positions where the player to move can force a win, a winning move is chosen by
+| Player | Winning move found |
+|---|---|
+| random legal move | 43% |
+| PUCT search without network (uniform priors, value 0), 100 simulations | 48% |
+| plain MCTS engine (about 200 playouts) | 80% |
+| network alone (most probable move, no search) | 87% |
+| AlphaZero search, 100 simulations | 96% |
+
+On **5x5** (the provided model, 60 iterations, 20-25 minutes on 2 cores) the evaluation against MCTS with a fixed budget of 1,000 iterations per move went from 5/10 wins at iteration 10 to 10/10 at iteration 60. With the **same thinking time per move** (one thread each, colors swapped at every game) AlphaZero won 11-9 at 10 ms and at 30 ms per move: it never lost as Blue and won once as Red. At 200 ms both engines won all their games as Blue (10-10), which is expected: the first player wins on 5x5 with correct play, and both find the win.
+
+### Limitations
+- Small networks trained on a CPU: boards larger than 5x5 need much more training (and probably bigger networks) before AlphaZero gets better than MCTS.
+- In self-play the first player wins almost every game (as it should on small boards), so the value head mostly sees won positions for Blue; on random 4x4 positions it predicts the winner correctly 77% of the time. Positions from a wider range of play (or the swap rule) would help.
+- The search tree is not reused from one move to the next, and network evaluations are not batched.
+
+### History
+A first C++ attempt (December 2025, never committed) could not learn: its network had no backward pass and its training step was a placeholder, and its search mixed two sign conventions for the values. The code above is a rewrite. The Python/PyTorch prototype written before it is kept in [`Alphazero-python/`](Alphazero-python/) (its README describes that version).
 
 ----
 ## To Do
-- Build a Reinforcement Learning solution...
-- AlphaZero: policy/value network guiding MCTS (PUCT), trained by self-play
+- AlphaZero: train models for 7x7 and larger boards, reuse the search tree between moves, batch the network evaluations
+- Add the swap rule (to remove the first-player advantage)
 - Add opening book support
 - Implement transposition tables for graph isomorphism
 

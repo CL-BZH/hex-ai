@@ -1,0 +1,5 @@
+EngineType,StartingPosition,Wins,Losses,WinRate,LossRate,TotalMoves,AvgMoveTimeMicroseconds
+MCTS,Blue,5,3,62.50,37.50,78,20584313
+MCTS,Red,2,2,50.00,50.00,33,22029220
+MonteCarlo,Blue,2,2,50.00,50.00,35,6165659
+MonteCarlo,Red,3,5,37.50,62.50,75,5763347

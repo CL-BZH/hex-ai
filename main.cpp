@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "hex.h"
+#include "hex_machine_alphazero.h"
 #include "hex_machine_bf.h"
 #include "hex_machine_engine.h"
 #include "hex_machine_mc.h"
@@ -28,7 +29,8 @@ struct MachineConfig
     DUMMY,
     BRUTE_FORCE,
     MONTE_CARLO,
-    MCTS
+    MCTS,
+    ALPHAZERO
   };
   Type type;
   unsigned int threads;
@@ -39,6 +41,11 @@ struct MachineConfig
   unsigned int mcts_iterations_factor;
 
   unsigned int mcts_virtual_loss;
+
+  // AlphaZero-specific
+  std::string az_model;
+  unsigned int az_simulations;
+  double az_c_puct;
 
   // Optional name shown in messages and statistics
   std::string name;
@@ -56,6 +63,8 @@ struct MachineConfig
         mcts_strategy(HexMachineMCTS::SelectionStrategy::VISITS),
         mcts_iterations_factor(200),
         mcts_virtual_loss(1),
+        az_simulations(400),
+        az_c_puct(1.5),
         time_ms(0),
         stats_ptr(nullptr)
   {
@@ -74,6 +83,8 @@ struct MachineConfig
         return MachineType::MonteCarlo;
       case Type::MCTS:
         return MachineType::MCTS;
+      case Type::ALPHAZERO:
+        return MachineType::AlphaZero;
       case Type::HUMAN:
       default:
         return MachineType::Undefined;  // Human is represented as Undefined in
@@ -123,6 +134,8 @@ void show_help(const char* program_name)
   std::cout << "  BRUTE_FORCE              Brute Force AI\n";
   std::cout << "  MC                       Monte Carlo AI\n";
   std::cout << "  MCTS                     Monte Carlo Tree Search AI\n";
+  std::cout << "  ALPHAZERO (or AZ)        AlphaZero (needs a model trained "
+               "with alphazero_train)\n";
   std::cout << "\nMCTS Parameters:\n";
   std::cout
       << "  strategy                 VISITS or WIN_RATE (default: VISITS)\n";
@@ -139,6 +152,16 @@ void show_help(const char* program_name)
   std::cout
       << "  name                     Name used in messages and statistics "
          "(no '_')\n";
+  std::cout << "\nALPHAZERO Parameters:\n";
+  std::cout << "  model                    Model file (required)\n";
+  std::cout << "  simulations              Simulations per move (default: "
+               "400)\n";
+  std::cout << "  time_ms                  Thinking time per move in ms "
+               "(overrides simulations)\n";
+  std::cout << "  c_puct                   Exploration constant (default: "
+               "1.5)\n";
+  std::cout << "  threads                  Independent searches whose visits "
+               "are added\n";
   std::cout << "\nMC Parameters:\n";
   std::cout
       << "  threads                  Number of threads (default: system)\n";
@@ -243,6 +266,10 @@ MachineConfig parse_single_machine_config(const std::string& config_str,
   {
     config.type = MachineConfig::Type::MCTS;
   }
+  else if (machine_type == "ALPHAZERO" || machine_type == "AZ")
+  {
+    config.type = MachineConfig::Type::ALPHAZERO;
+  }
   else
   {
     throw std::runtime_error("Unknown machine type: " + machine_type);
@@ -288,9 +315,23 @@ MachineConfig parse_single_machine_config(const std::string& config_str,
       {
         config.mcts_virtual_loss = std::stoi(value);
       }
+      else if (key == "model" && config.type == MachineConfig::Type::ALPHAZERO)
+      {
+        config.az_model = value;
+      }
+      else if (key == "simulations" &&
+               config.type == MachineConfig::Type::ALPHAZERO)
+      {
+        config.az_simulations = std::stoi(value);
+      }
+      else if (key == "c_puct" && config.type == MachineConfig::Type::ALPHAZERO)
+      {
+        config.az_c_puct = std::stod(value);
+      }
       else if (key == "time_ms" &&
                (config.type == MachineConfig::Type::MCTS ||
-                config.type == MachineConfig::Type::MONTE_CARLO))
+                config.type == MachineConfig::Type::MONTE_CARLO ||
+                config.type == MachineConfig::Type::ALPHAZERO))
       {
         config.time_ms = std::stoi(value);
       }
@@ -526,6 +567,45 @@ std::pair<MachineConfig, MachineConfig> shuffle_machine_configs(
   return shuffled;
 }
 
+// Create one machine from its configuration (nullptr for a human player)
+std::unique_ptr<HexMachineEngine> make_machine(const MachineConfig& cfg,
+                                               unsigned int board_size)
+{
+  std::unique_ptr<HexMachineEngine> machine;
+  switch (cfg.type)
+  {
+    case MachineConfig::Type::HUMAN:
+      return nullptr;
+    case MachineConfig::Type::DUMMY:
+      machine = std::make_unique<HexMachineDummy>(board_size);
+      break;
+    case MachineConfig::Type::BRUTE_FORCE:
+      machine = std::make_unique<HexMachineBF>(board_size, cfg.threads,
+                                               cfg.quiet_mode, cfg.stats_ptr);
+      break;
+    case MachineConfig::Type::MONTE_CARLO:
+      machine = std::make_unique<HexMachineMcIA>(
+          board_size, cfg.threads, cfg.quiet_mode, cfg.stats_ptr, cfg.time_ms);
+      break;
+    case MachineConfig::Type::MCTS:
+      machine = std::make_unique<HexMachineMCTS>(
+          board_size, cfg.threads, cfg.quiet_mode, cfg.stats_ptr,
+          cfg.mcts_strategy, cfg.mcts_iterations_factor, cfg.time_ms,
+          cfg.mcts_virtual_loss);
+      break;
+    case MachineConfig::Type::ALPHAZERO:
+      if (cfg.az_model.empty())
+        throw std::runtime_error(
+            "ALPHAZERO needs a model file, e.g. ALPHAZERO{model:file.bin}");
+      machine = std::make_unique<HexMachineAlphaZero>(
+          board_size, cfg.az_model, cfg.threads, cfg.quiet_mode, cfg.stats_ptr,
+          cfg.az_simulations, cfg.time_ms, cfg.az_c_puct);
+      break;
+  }
+  if (!cfg.name.empty()) machine->set_label(cfg.name);
+  return machine;
+}
+
 // Create machine instances based on configuration
 void create_machines(const std::pair<MachineConfig, MachineConfig>& configs,
                      unsigned int board_size,
@@ -533,70 +613,9 @@ void create_machines(const std::pair<MachineConfig, MachineConfig>& configs,
                      std::unique_ptr<HexMachineEngine>& red_machine,
                      unsigned int& nb_human_players)
 {
-  nb_human_players = 0;
-
-  // Blue player
-  switch (configs.first.type)
-  {
-    case MachineConfig::Type::HUMAN:
-      nb_human_players++;
-      blue_machine.reset();
-      break;
-    case MachineConfig::Type::DUMMY:
-      blue_machine = std::make_unique<HexMachineDummy>(board_size);
-      break;
-    case MachineConfig::Type::BRUTE_FORCE:
-      blue_machine = std::make_unique<HexMachineBF>(
-          board_size, configs.first.threads, configs.first.quiet_mode,
-          configs.first.stats_ptr);
-      break;
-    case MachineConfig::Type::MONTE_CARLO:
-      blue_machine = std::make_unique<HexMachineMcIA>(
-          board_size, configs.first.threads, configs.first.quiet_mode,
-          configs.first.stats_ptr, configs.first.time_ms);
-      break;
-    case MachineConfig::Type::MCTS:
-      blue_machine = std::make_unique<HexMachineMCTS>(
-          board_size, configs.first.threads, configs.first.quiet_mode,
-          configs.first.stats_ptr, configs.first.mcts_strategy,
-          configs.first.mcts_iterations_factor, configs.first.time_ms,
-          configs.first.mcts_virtual_loss);
-      break;
-  }
-
-  // Red player
-  switch (configs.second.type)
-  {
-    case MachineConfig::Type::HUMAN:
-      nb_human_players++;
-      red_machine.reset();
-      break;
-    case MachineConfig::Type::DUMMY:
-      red_machine = std::make_unique<HexMachineDummy>(board_size);
-      break;
-    case MachineConfig::Type::BRUTE_FORCE:
-      red_machine = std::make_unique<HexMachineBF>(
-          board_size, configs.second.threads, configs.second.quiet_mode,
-          configs.second.stats_ptr);
-      break;
-    case MachineConfig::Type::MONTE_CARLO:
-      red_machine = std::make_unique<HexMachineMcIA>(
-          board_size, configs.second.threads, configs.second.quiet_mode,
-          configs.second.stats_ptr, configs.second.time_ms);
-      break;
-    case MachineConfig::Type::MCTS:
-      red_machine = std::make_unique<HexMachineMCTS>(
-          board_size, configs.second.threads, configs.second.quiet_mode,
-          configs.second.stats_ptr, configs.second.mcts_strategy,
-          configs.second.mcts_iterations_factor, configs.second.time_ms,
-          configs.second.mcts_virtual_loss);
-      break;
-  }
-
-  if (blue_machine && !configs.first.name.empty())
-    blue_machine->set_label(configs.first.name);
-  if (red_machine && !configs.second.name.empty())
-    red_machine->set_label(configs.second.name);
+  blue_machine = make_machine(configs.first, board_size);
+  red_machine = make_machine(configs.second, board_size);
+  nb_human_players = (blue_machine ? 0 : 1) + (red_machine ? 0 : 1);
 }
 
 // Function to get machine type name
@@ -614,6 +633,8 @@ std::string get_machine_type_name(MachineConfig::Type type)
       return "Monte Carlo";
     case MachineConfig::Type::MCTS:
       return "MCTS";
+    case MachineConfig::Type::ALPHAZERO:
+      return "AlphaZero";
     default:
       return "Unknown";
   }
@@ -712,7 +733,7 @@ std::chrono::microseconds play_game_timed(
                                                                game_start);
 }
 
-int main(int argc, char* argv[])
+int run(int argc, char* argv[])
 {
 #ifdef _TEST_HEX
   unsigned int board_size, num_games;
@@ -885,4 +906,17 @@ int main(int argc, char* argv[])
 #endif  //_TEST_HEX
 
   return 0;
+}
+
+int main(int argc, char* argv[])
+{
+  try
+  {
+    return run(argc, argv);
+  }
+  catch (const std::exception& e)
+  {
+    std::cerr << "Error: " << e.what() << std::endl;
+    return 1;
+  }
 }

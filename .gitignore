@@ -1,4 +1,20 @@
+# Build products
 *.o
 *.d
 hex
-Data/
+alphazero_train
+alphazero_oracle
+Tests/test_alphazero
+
+# Statistics written by ./hex (keep the ones added on purpose)
+Data/hex_stats_*_vs_*
+
+# Python / Jupyter
+__pycache__/
+.ipynb_checkpoints/
+# Trained PyTorch checkpoints are too large for the repository
+*.pth
+
+# Editors and OS
+*~
+.DS_Store

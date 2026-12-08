@@ -19,6 +19,7 @@ enum class MachineType
   BruteForce,
   MonteCarlo,
   MCTS,
+  AlphaZero,
   Undefined
 };
 
@@ -159,6 +160,8 @@ struct HexMachineEngine
         return "MonteCarlo";
       case MachineType::MCTS:
         return "MCTS";
+      case MachineType::AlphaZero:
+        return "AlphaZero";
       case MachineType::BruteForce:
         return "BruteForce";
       case MachineType::Dummy:
