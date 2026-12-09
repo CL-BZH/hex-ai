@@ -306,7 +306,7 @@ The network is trained only by playing against itself (self-play), as in [AlphaZ
 ### Usage
 ```bash
 make
-# Train a 5x5 model (20-25 minutes on 2 cores with these settings)
+# Train a 5x5 model (25 to 45 minutes on 2 cores with these settings)
 ./alphazero_train -s 5 -i 60 -g 60 --sims 120 --temp-moves 6 --steps 150 \
                   --buffer 30000 -o Models/my_5x5.bin
 ./alphazero_train --help              # all options (network size, Adam, evaluation, ...)
@@ -356,7 +356,17 @@ On **4x4** the exact solver gives the perfect move, so the model can be checked 
 | network alone (most probable move, no search) | 87% |
 | AlphaZero search, 100 simulations | 96% |
 
-On **5x5** (the provided model, 60 iterations, 20-25 minutes on 2 cores) the evaluation against MCTS with a fixed budget of 1,000 iterations per move went from 5/10 wins at iteration 10 to 10/10 at iteration 60. With the **same thinking time per move** (one thread each, colors swapped at every game) AlphaZero won 11-9 at 10 ms and at 30 ms per move: it never lost as Blue and won once as Red. At 200 ms both engines won all their games as Blue (10-10), which is expected: the first player wins on 5x5 with correct play, and both find the win.
+On **5x5** the provided model (`Models/alphazero_5x5.bin`, trained with `alphazero_train` and the settings shown in [Usage](#usage): 60 iterations, about 45 minutes on 2 cores of a Kaggle CPU session) won its evaluations against MCTS with a fixed budget of 1,000 iterations per move 9 or 10 times out of 10 from iteration 20 on.
+
+**Measured at equal time per move**: C++ engines, 5x5, 200 ms per move each, one thread each, colors swapped at every game, 100 games per pair (95% Wilson intervals):
+
+| Engine | Opponent | Win rate | 95% interval | As Blue | As Red |
+|---|---|---|---|---|---|
+| AlphaZero | MCTS | 57% | 47-66% | 50/50 | 7/50 |
+| AlphaZero | Monte Carlo | 89% | 81-94% | 50/50 | 39/50 |
+| MCTS | Monte Carlo | 78% | 69-85% | 47/50 | 31/50 |
+
+On 5x5 the first player wins with correct play, so the *As Red* column is the telling one: it counts the games where an engine punished a losing mistake of its opponent. AlphaZero never lost as Blue, and as Red it beat MCTS 7 times while MCTS never beat it; both tree searches beat Monte Carlo as Red most of the time. AlphaZero is clearly stronger than Monte Carlo and stronger than MCTS, though the 47-66% interval shows that 100 games barely separate the two tree searches on a board this small.
 
 ### Measuring the strength
 [`Notebooks/strength_comparison.ipynb`](Notebooks/strength_comparison.ipynb) trains the C++ and the Python AlphaZero and measures all the engines against each other at equal time per move (colors swapped at every game, results by color with 95% confidence intervals). It runs on Kaggle or Colab (with a GPU for the Python training) and prints result tables ready to paste here.

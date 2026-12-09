@@ -960,10 +960,12 @@ def play_game(network, board_size=5, num_simulations=100, device='cpu', forced_p
 
 
 class AlphaZeroTrainer:
-    def __init__(self, board_size=5, num_res_blocks=10, device='cpu', model=None):
+    def __init__(self, board_size=5, num_res_blocks=10, device='cpu', model=None,
+                 num_channels=128):
         self.board_size = board_size
         self.device = device
-        self.network = HexNetwork(board_size, num_res_blocks).to(device)
+        self.network = HexNetwork(board_size, num_res_blocks,
+                                  num_channels).to(device)
 
         if model is not None:
             checkpoint = torch.load(model, map_location=self.device)
