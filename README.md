@@ -244,24 +244,35 @@ The number of Monte Carlo runs is dynamically adjusted using a bell curve of the
 There is an option to switch to **brute-force** once the number of free positions is below a certain limit (`_BF_SUP`).
 
 ### 4. HexMachineMCTS (Monte Carlo Tree Search)
-`HexMachineMCTS` implements a more advanced Monte Carlo Tree Search algorithm that builds a search tree incrementally.
+`HexMachineMCTS` implements Monte Carlo Tree Search (MCTS). Flat Monte Carlo evaluates each candidate move with random games, so its estimate of a move assumes that *both* players continue at random. MCTS instead grows a search tree from the current position: for the moves that look promising it also looks at the opponent's best replies, then at its own best answers to them, and so on, and it spends its simulations where they matter.
 
-> **How it works**:
-> 1. **Selection**: Traverse the tree using the UCB1 formula (exploration parameter $c=\sqrt{2}$) to balance exploration vs exploitation
-> 2. **Expansion**: Add new nodes to the tree for unexplored moves
-> 3. **Simulation**: Run a random playout from the newly expanded node. In Hex a random playout is equivalent to filling the empty cells at random and checking who is connected (there are no draws and stones are never removed), so the board is filled in one go and the winner is read from the Union-Find structure.
-> 4. **Backpropagation**: Update node statistics with playout results
+> **See it run**: the [MCTS Visualizer](https://CL-BZH.github.io/MCTS-Visualizer/) ([repository](https://github.com/CL-BZH/MCTS-Visualizer)) shows the four phases step by step on a small two-player game, and [`Docs/mcts.pdf`](Docs/mcts.pdf) is a visual guide to MCTS applied to Hex (LaTeX source in `Docs/mcts.tex`).
 
-Key features:
+**The four phases.** Each iteration (one *simulation*) goes through:
+1. **Selection**: from the root (the current position), go down the tree, at each node choosing the child with the highest UCB1 score (below), until reaching a node that still has untried moves.
+2. **Expansion**: add a child for one untried move (chosen at random).
+3. **Simulation** (playout): finish the game with random moves from the new node. In Hex a random playout is equivalent to filling the empty cells at random and checking who is connected (there are no draws and stones are never removed), so the board is filled in one go and the winner is read from the Union-Find structure.
+4. **Backpropagation**: go back up to the root, adding one visit to each node on the path, and the result to the win count of the nodes played by the winner.
+
+After the last simulation the move played is the most visited child of the root (`strategy:VISITS`, the default), or the one with the best win rate (`strategy:WIN_RATE`).
+
+**Two players: each one maximises its own result.** Every node stores its visits $n_i$ and wins $w_i$ *from the point of view of the player who made the move leading to it*. A child $i$ of a node visited $N$ times is scored with
+$$\text{ucb}_i = \frac{w_i}{n_i} + c\,\sqrt{\frac{\ln N}{n_i}}$$
+so at a node where Blue is to move, the choice maximises Blue's win rate, and at a node where Red is to move, it maximises Red's (the sampling counterpart of minimax, often called negamax). The first term exploits the moves that have done well, the second explores the moves that have been tried little. The exploration constant is currently fixed to $c=\sqrt{2}$ (see `get_exploration_constant()`); tuning it to the board size is left as future work.
+
+**How each engine models the opponent**:
+
+| Engine | Inside the search | Beyond the search |
+|---|---|---|
+| Monte Carlo (`HexMachineMcIA`) | no tree: each candidate move is evaluated directly | both players play at random |
+| MCTS (`HexMachineMCTS`) | the opponent plays to win (UCB1) | random playout |
+| AlphaZero (`HexMachineAlphaZero`) | the opponent plays to win (PUCT, guided by the network) | no playout: the value network estimates the result of play as good as its own |
+
+Implementation:
 - **Tree parallelization**: all threads work on a single shared tree; expansion of a node is protected by a per-node mutex, and visit/win counters are updated atomically (`std::atomic` and a custom `AtomicDouble`)
 - **Virtual loss**: when a thread goes down through a node, that node temporarily counts one extra visit with no win (`virtual_loss`, default 1). Other threads then see a lower win rate there and explore other branches instead of all following the same path; the virtual loss is removed before the real result is backpropagated
 - **Configurable budget**: the number of iterations is `board_size² × iterations_factor` scaled by the fraction of empty cells (`iterations_factor` defaults to 200 and can be set with `MCTS{iterations_factor:N}`), or the search runs for a fixed time per move (`MCTS{time_ms:N}`)
-- **Standard rewards**: uses binary win/loss outcomes
-- **UCB1**: a child $i$ of a node visited $N$ times is scored with
-
-   $$\text{ucb}_i = \frac{w_i}{n_i} + c\,\sqrt{\frac{\ln N}{n_i}}$$
-
-   where $w_i/n_i$ is the win rate of the child *from the point of view of the player who made that move*, so each player maximises its own win rate (negamax form). The exploration constant is currently fixed to $c=\sqrt{2}$ (see `get_exploration_constant()`); tuning it to the board size is left as future work.
+- **Rewards**: binary win/loss outcomes
 
 When MCTS and flat Monte Carlo are given the same thinking time per move, MCTS is clearly stronger: on 7x7 with 500 ms per move and colors swapped at every game, MCTS won 18 games out of 20 (9 out of 10 with each color):
 ```bash

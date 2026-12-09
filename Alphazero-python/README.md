@@ -111,41 +111,15 @@ Efficiency: Only 40% of simulations on good moves
 
 **Philosophy**: "Focus on promising moves"
 
-#### Algorithm
-
-MCTS builds a tree incrementally through four phases:
-
-```
-Repeat N times:
-    1. SELECTION: Navigate tree using UCB1 formula
-    2. EXPANSION: Add new child node
-    3. SIMULATION: Random playout to game end
-    4. BACKPROPAGATION: Update statistics along path
-
-Choose most visited child
-```
-
-#### The UCB1 Formula
-
-```
-UCB1(node) = Q(node) + c × √(ln(N_parent) / N_node)
-             ↑              ↑
-         Exploitation   Exploration
-```
-
-Where:
-- `Q(node)` = Average value (win rate)
-- `N_parent` = Parent visit count
-- `N_node` = Node visit count
-- `c` = Exploration constant (typically √2)
+MCTS is explained in the [main README](../README.md#4-hexmachinemcts-monte-carlo-tree-search) (four phases, UCB1, how two players are handled, how each engine models the opponent); the [MCTS Visualizer](https://CL-BZH.github.io/MCTS-Visualizer/) shows it step by step, and [`Docs/mcts.pdf`](../Docs/mcts.pdf) applies it to Hex.
 
 #### Naive MCTS Implementation
 
-`NaiveMCTS` is a standard MCTS. "Naive" refers to its **random playouts**, not to the shape of its tree:
+`NaiveMCTS` in `hex_alphazero.py` is that algorithm; "naive" refers to its **random playouts**, not to the shape of its tree:
 
-- **Tree depth**: the tree grows as deep as the simulations take it (one new node per simulation)
-- **Opponent model**: *inside the tree* the opponent plays to win. Each node stores its value from the point of view of the player who made the move leading to it, the value changes sign at each level during backpropagation, and UCB1 maximises the value of the player choosing at that node. Below the tree, the random playout assumes that *both* players play randomly
-- **UCB1 selection**: adaptively focuses the simulations on promising moves, for both players
+- **Tree depth**: the tree grows as deep as the simulations take it; each simulation adds one child (`_expand`)
+- **Opponent model**: inside the tree the opponent plays to win. Each node stores its value from the point of view of the player who made the move leading to it (`_random_simulation` returns +1 when that player wins), `_backpropagate` changes the sign at each level, and `_select_child` maximises the value of the player choosing at that node. Below the tree, the random playout assumes that both players play randomly
+- **Budget**: `num_simulations` simulations per move (for `PureMonteCarlo`, `num_simulations` games *per candidate move*)
 
 At the root, for example:
 ```
@@ -157,28 +131,6 @@ Iteration 4: UCB1 says "try A again" → A gets more confident
 Result: Most simulations spent on move A
 ```
 The same happens at every node of the tree, where the opponent's replies to A are tried and the best ones get most of the simulations. That is what makes MCTS stronger than Pure Monte Carlo, which evaluates each move with random play only (it assumes a random opponent everywhere).
-
-#### Adaptive Simulation Allocation
-
-With same 1000 simulations:
-
-```
-Naive MCTS (adaptive allocation):
-  Move A: 50 simulations (realizes it's bad, stops)
-  Move B: 50 simulations (realizes it's bad, stops)
-  Move C: 150 simulations (mediocre, moderate attention)
-  Move D: 350 simulations (good, high attention)
-  Move E: 400 simulations (best, highest attention)
-
-Efficiency: 90% of simulations on good moves!
-```
-
-#### Why It's Better
-
-1. **Learns quickly** - Identifies bad moves after few tries
-2. **Focuses resources** - Spends time on promising moves
-3. **Balances exploration/exploitation** - UCB1 formula guarantees this
-4. **Efficient** - Gets more out of the same simulation budget
 
 ---
 
