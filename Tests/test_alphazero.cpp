@@ -1,13 +1,20 @@
-// AlphaZero tests: network gradients, board encoding, tree search.
+// AlphaZero tests: network gradients, board encoding, tree search (also
+// batched), and in the LibTorch build (make TORCH=1 test) the LibTorch
+// network against the C++ one.
 //   make test
 #include <cstdio>
+#include <thread>
 
 #include "hex_alphazero.h"
 #include "hex_neural_network.h"
 #include "hex_solver.h"
+#ifdef HEX_USE_TORCH
+#include "hex_torch_network.h"
+#endif
 
 using namespace az;
 int fails = 0;
+#undef CHECK  // LibTorch defines one
 #define CHECK(c, msg)            \
   do                             \
   {                              \
@@ -67,7 +74,6 @@ void test_gradients()
     net.forward(ws);
     net.backward(ws, pi.data(), z, g);
     double max_rel = 0;
-    size_t worst = 0;
     int kinks = 0;
     double gn = 0, nn = 0, maxdiff = 0;
     int nonzero = 0;
@@ -126,12 +132,31 @@ std::array<uint, 2> best_move(const Search& s, uint n)
     if (v[i] > v[bi]) bi = i;
   return to_board_move(n, bi, s.root_player());
 }
+// No virtual loss left in the tree, and every node's visits equal the sum of
+// its children's visits plus its own evaluation (or plus the terminal hits)
+bool tree_consistent(const az::Node& node)
+{
+  if (node.pending != 0) return false;
+  uint sum = 0;
+  for (const auto& c : node.children)
+  {
+    if (!tree_consistent(*c)) return false;
+    sum += c->visits;
+  }
+  if (node.terminal) return node.children.empty();
+  if (!node.expanded) return node.visits == 0;
+  // An expanded node was visited once when it was evaluated (the root too)
+  return node.visits == sum + 1;
+}
+
 void run_case(const char* name, HexBoard b, uint to_move,
-              std::array<uint, 2> expect, uint sims, Evaluator& ev)
+              std::array<uint, 2> expect, uint sims, Evaluator& ev,
+              uint batch = 1)
 {
   std::mt19937 gen(3);
   SearchConfig cfg;
   cfg.simulations = sims;
+  cfg.batch_size = batch;
   Search s(b, to_move, ev, cfg, gen);
   s.run(sims);
   auto m = best_move(s, b.get_board_size());
@@ -152,6 +177,9 @@ void run_case(const char* name, HexBoard b, uint to_move,
            name, m[0], m[1], expect[0], expect[1], vis, s.root_node().visits,
            q);
   bool ok = (m == expect);
+  // Every simulation is backed up to the root, and nothing is left pending
+  bool consistent =
+      s.root_node().visits == sims && tree_consistent(s.root_node());
   if (expect[0] == 99)
   {
     HexBoard t(b);
@@ -161,7 +189,7 @@ void run_case(const char* name, HexBoard b, uint to_move,
     snprintf(msg, 200, "%s: chose (%u,%u), which %s the game", name, m[0], m[1],
              end ? "wins" : "does NOT win");
   }
-  CHECK(ok, msg);
+  CHECK(ok && consistent, msg);
 }
 void test_search()
 {
@@ -229,7 +257,200 @@ void test_search()
                          {3, 1, red_player}});
   run_case("blue must block (uniform)", b2, blue_player, {0, 1}, 400, uni);
   run_case("blue must block (rollout)", b2, blue_player, {0, 1}, 400, roll);
+
+  // The same searches with batches of leaves (virtual loss)
+  run_case("blue immediate win (uniform, batch 8)", w1, blue_player, {99, 99},
+           100, uni, 8);
+  run_case("red must block (uniform, batch 8)", b1, red_player, {1, 0}, 400,
+           uni, 8);
+  run_case("red must block (rollout, batch 8)", b1, red_player, {1, 0}, 400,
+           roll, 8);
+  run_case("blue must block (uniform, batch 16)", b2, blue_player, {0, 1}, 400,
+           uni, 16);
+  run_case("blue must block (rollout, batch 16)", b2, blue_player, {0, 1}, 400,
+           roll, 16);
 }
+
+// An evaluator that records the size of the batches it receives
+struct CountingEvaluator : UniformEvaluator
+{
+  std::vector<size_t> sizes;
+  void evaluate_batch(const std::vector<EvalRequest>& requests,
+                      std::vector<Evaluation>& results) override
+  {
+    sizes.push_back(requests.size());
+    Evaluator::evaluate_batch(requests, results);
+  }
+};
+
+void test_batching()
+{
+  CountingEvaluator ev;
+  std::mt19937 gen(1);
+  SearchConfig cfg;
+  cfg.batch_size = 8;
+  Search s(HexBoard(5), blue_player, ev, cfg, gen);
+  s.run(200);
+  size_t evaluated = 0, max_size = 0;
+  for (auto k : ev.sizes)
+  {
+    evaluated += k;
+    max_size = std::max(max_size, k);
+  }
+  char msg[200];
+  snprintf(msg, sizeof(msg),
+           "batched search: 200 simulations in %zu batches of at most %zu "
+           "leaves",
+           ev.sizes.size(), max_size);
+  CHECK(s.root_node().visits == 200 && evaluated == 200 && max_size == 8 &&
+            ev.sizes.size() < 40 && tree_consistent(s.root_node()),
+        msg);
+}
+
+#ifdef HEX_USE_TORCH
+// Random positions (random moves from the empty board) and their encoding
+std::vector<HexBoard> random_positions(uint n, uint count, std::mt19937& gen,
+                                       std::vector<uint>& to_move)
+{
+  std::vector<HexBoard> boards;
+  for (uint k = 0; k < count; ++k)
+  {
+    HexBoard b(n);
+    uint player = blue_player;
+    uint moves = std::uniform_int_distribution<uint>(0, n * n / 2)(gen);
+    for (uint m = 0; m < moves; ++m)
+    {
+      uint r, c;
+      do
+      {
+        r = gen() % n;
+        c = gen() % n;
+      } while (b.get_node_value(node_id(n, r, c)) != NodeValue::AVAILABLE);
+      bool end = false;
+      b.select(r, c, player, end);
+      player = other(player);
+      if (end) break;
+    }
+    boards.push_back(b);
+    to_move.push_back(player);
+  }
+  return boards;
+}
+
+// The LibTorch network must compute exactly what the C++ network computes
+void test_torch()
+{
+  std::mt19937 gen(5);
+  for (auto cfg : {hexnn::NetConfig{5, 8, 2, 16}, hexnn::NetConfig{4, 6, 0, 5},
+                   hexnn::NetConfig{7, 16, 1, 32}})
+  {
+    hexnn::HexNet<float> net(cfg);
+    net.init(11);
+    std::normal_distribution<float> nd(0, 0.1f);
+    for (auto& p : net.params) p += nd(gen);
+    hextorch::TorchModel model(net, torch::Device(torch::kCPU));
+    const uint n = cfg.board_size, P = n * n, B = 12;
+
+    std::vector<uint> to_move;
+    auto boards = random_positions(n, B, gen, to_move);
+    std::vector<float> planes(B * P * 4), policy(B * P), value(B);
+    for (uint i = 0; i < B; ++i)
+      encode(boards[i], to_move[i], planes.data() + i * P * 4);
+    model.forward(planes.data(), B, policy.data(), value.data());
+
+    // Forward pass and gradient of the mean loss with the C++ network
+    std::vector<float> pi(B * P, 0.0f), z(B);
+    std::vector<float> grad(net.num_params(), 0.0f);
+    auto ws = net.make_workspace();
+    double max_diff = 0;
+    for (uint i = 0; i < B; ++i)
+    {
+      float tot = 0;
+      for (uint a = 0; a < P; ++a)
+        if (planes[(i * P + a) * 4 + 2] > 0)
+        {
+          pi[i * P + a] = 0.1f + (a % 3);
+          tot += pi[i * P + a];
+        }
+      for (uint a = 0; a < P; ++a) pi[i * P + a] /= tot;
+      z[i] = (i % 2) ? 1.0f : -1.0f;
+      std::copy(planes.begin() + i * P * 4, planes.begin() + (i + 1) * P * 4,
+                ws.input.begin());
+      net.forward(ws);
+      for (uint a = 0; a < P; ++a)
+        max_diff = std::max(max_diff,
+                            double(std::abs(ws.policy[a] - policy[i * P + a])));
+      max_diff = std::max(max_diff, double(std::abs(ws.value - value[i])));
+      net.backward(ws, pi.data() + i * P, z[i], grad);
+    }
+    char msg[200];
+    snprintf(msg, sizeof(msg),
+             "LibTorch forward n=%u C=%d B=%d: max difference %.1e", n,
+             cfg.channels, cfg.blocks, max_diff);
+    CHECK(max_diff < 1e-5, msg);
+
+    auto tgrad = model.gradient(planes, pi, z);
+    double gdiff = 0, gnorm = 0;
+    for (size_t k = 0; k < grad.size(); ++k)
+    {
+      grad[k] /= B;
+      gdiff = std::max(gdiff, double(std::abs(grad[k] - tgrad[k])));
+      gnorm = std::max(gnorm, double(std::abs(grad[k])));
+    }
+    snprintf(msg, sizeof(msg),
+             "LibTorch gradient n=%u: max difference %.1e (largest %.2f)", n,
+             gdiff, gnorm);
+    CHECK(tgrad.size() == grad.size() && gdiff < 1e-4 * std::max(1.0, gnorm),
+          msg);
+
+    auto back = model.to_hexnet();
+    CHECK(back.params == net.params, "LibTorch parameters round trip");
+  }
+
+  // Several search threads sharing one BatchServer
+  hexnn::HexNet<float> net(hexnn::NetConfig{5, 8, 1, 16});
+  net.init(3);
+  hextorch::TorchModel model(net, torch::Device(torch::kCPU));
+  hextorch::BatchServer server(model);
+  std::vector<uint> to_move;
+  auto boards = random_positions(5, 40, gen, to_move);
+  std::atomic<int> mismatches{0};
+  auto worker = [&](uint t)
+  {
+    hextorch::TorchEvaluator tev(server, 5);
+    NetEvaluator nev(net);
+    for (uint round = 0; round < 20; ++round)
+    {
+      std::vector<EvalRequest> req;
+      for (uint k = 0; k < 1 + (t + round) % 7; ++k)
+      {
+        uint i = (t * 13 + round * 7 + k * 3) % boards.size();
+        req.push_back({&boards[i], to_move[i]});
+      }
+      std::vector<Evaluation> res;
+      tev.evaluate_batch(req, res);
+      for (size_t k = 0; k < req.size(); ++k)
+      {
+        Evaluation e = nev.evaluate(*req[k].board, req[k].to_move);
+        float d = std::abs(e.value - res[k].value);
+        for (size_t a = 0; a < e.policy.size(); ++a)
+          d = std::max(d, std::abs(e.policy[a] - res[k].policy[a]));
+        if (d > 1e-5) ++mismatches;
+      }
+    }
+  };
+  std::vector<std::thread> pool;
+  for (uint t = 0; t < 6; ++t) pool.emplace_back(worker, t);
+  for (auto& th : pool) th.join();
+  char msg[200];
+  snprintf(msg, sizeof(msg),
+           "BatchServer, 6 threads: %llu positions in %llu forward passes, "
+           "results equal to the C++ network",
+           (unsigned long long)server.evaluated(),
+           (unsigned long long)server.batches());
+  CHECK(mismatches == 0 && server.batches() < server.evaluated(), msg);
+}
+#endif
 
 // The solver itself: known results for 3x3 and 4x4
 void test_solver()
@@ -247,7 +468,11 @@ int main()
 {
   test_gradients();
   test_search();
+  test_batching();
   test_solver();
+#ifdef HEX_USE_TORCH
+  test_torch();
+#endif
   printf("%s (%d failure%s)\n", fails ? "FAILED" : "ALL PASSED", fails,
          fails == 1 ? "" : "s");
   return fails != 0;

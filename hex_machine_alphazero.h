@@ -9,14 +9,24 @@
  * With several threads, each thread runs an independent search from the
  * current position (root parallelization) and the visit counts of the root
  * moves are added up before choosing the most visited move.
+ *
+ * 'device' chooses how the network runs: "native" (hex_neural_network.h on
+ * the CPU) or, in the LibTorch build (make TORCH=1), "cpu" or "cuda[:N]".
+ * With LibTorch the searches of all the threads send their batches of leaves
+ * (see 'batch' and hex_alphazero.h) to one BatchServer, which evaluates them
+ * together on the device.
  */
 
 #include <iomanip>
 #include <iostream>
+#include <memory>
 #include <thread>
 
 #include "hex_alphazero.h"
 #include "hex_machine_engine.h"
+#ifdef HEX_USE_TORCH
+#include "hex_torch_network.h"
+#endif
 
 struct HexMachineAlphaZero : HexMachineEngine
 {
@@ -24,7 +34,8 @@ struct HexMachineAlphaZero : HexMachineEngine
                       uint threads = 1, bool quiet_mode = false,
                       HexStatistics* stats_ptr = nullptr,
                       uint simulations = 400, uint time_ms = 0,
-                      double c_puct = 1.5)
+                      double c_puct = 1.5, const std::string& device = "native",
+                      uint batch = 0)
       : HexMachineEngine(board_size, MachineType::AlphaZero, threads,
                          stats_ptr),
         net(hexnn::HexNet<float>::load(model_file)),
@@ -41,6 +52,16 @@ struct HexMachineAlphaZero : HexMachineEngine
       throw std::runtime_error{err.str()};
     }
     search_cfg.c_puct = c_puct;
+    az::check_device(device);
+#ifdef HEX_USE_TORCH
+    if (device != "native")
+    {
+      torch_model = std::make_unique<hextorch::TorchModel>(
+          net, hextorch::parse_device(device));
+      server = std::make_unique<hextorch::BatchServer>(*torch_model);
+    }
+#endif
+    search_cfg.batch_size = batch ? batch : (device == "native" ? 1 : 8);
   }
 
   std::string get_name() const override
@@ -67,8 +88,8 @@ struct HexMachineAlphaZero : HexMachineEngine
     auto worker = [&](uint seed)
     {
       std::mt19937 gen(seed);
-      az::NetEvaluator evaluator(net);
-      az::Search search(board, machine_player_id, evaluator, search_cfg, gen);
+      auto evaluator = make_evaluator();
+      az::Search search(board, machine_player_id, *evaluator, search_cfg, gen);
       search.run(budget, deadline);
       auto c = search.visit_counts();
       std::lock_guard<std::mutex> lock(mtx);
@@ -116,7 +137,20 @@ struct HexMachineAlphaZero : HexMachineEngine
   }
 
 private:
+  std::unique_ptr<az::Evaluator> make_evaluator()
+  {
+#ifdef HEX_USE_TORCH
+    if (server)
+      return std::make_unique<hextorch::TorchEvaluator>(*server, board_size);
+#endif
+    return std::make_unique<az::NetEvaluator>(net);
+  }
+
   hexnn::HexNet<float> net;
+#ifdef HEX_USE_TORCH
+  std::unique_ptr<hextorch::TorchModel> torch_model;
+  std::unique_ptr<hextorch::BatchServer> server;
+#endif
   bool quiet_mode;
   uint simulations;
   uint time_ms;

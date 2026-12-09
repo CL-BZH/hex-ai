@@ -27,6 +27,11 @@ make         # builds the game (hex) and the AlphaZero trainer (alphazero_train)
 make test    # AlphaZero tests (network gradients, encoding, tree search)
 ```
 
+To run AlphaZero on a GPU, build with LibTorch (see [AlphaZero on a GPU](#alphazero-on-a-gpu)):
+```bash
+make TORCH=1   # uses the installed PyTorch (pip install torch)
+```
+
 ### Options
 The default build is optimised (`-O2`). Defining `_DEBUG` in the Makefile makes every move cross-check the Union-Find result against a Dijkstra search, which is useful when changing the board logic but slows the engines down by about two orders of magnitude.
 
@@ -294,14 +299,14 @@ In quiet mode (`-q` flag), statistics are exported to CSV format for further ana
 - **Brute-Force**: Exact (exhaustive) evaluation of every possible filling of the board, i.e. the limit of the Monte Carlo engine with infinitely many runs. It is *not* a minimax search, so it does not play perfectly; exponentially slow, only practical for very small boards
 - **Monte Carlo**: Good balance of speed and quality, parallelizable
 - **MCTS**: Builds a search tree, so it takes the opponent's best replies into account; strongest when given the same time as Monte Carlo
-- **AlphaZero**: Needs a trained model for the board size; each simulation costs a network evaluation (about 3,600 per second on one core for the 5x5 model), but the network's priors and values make each simulation far more useful than a random playout
+- **AlphaZero**: Needs a trained model for the board size; each simulation costs a network evaluation (about 3,600 per second on one core for the 5x5 model, many more on a GPU with batched evaluations), but the network's priors and values make each simulation far more useful than a random playout
 
 ## AlphaZero
 `HexMachineAlphaZero` replaces the random playouts of MCTS by a neural network that, for a position, returns
 - a **policy** $p(a\mid s)$: a probability for each empty cell, used as prior to guide the search;
 - a **value** $v(s)\in[-1,1]$: the expected result for the player to move.
 
-The network is trained only by playing against itself (self-play), as in [AlphaZero](https://arxiv.org/abs/1712.01815). Everything is plain C++20, with no machine learning library.
+The network is trained only by playing against itself (self-play), as in [AlphaZero](https://arxiv.org/abs/1712.01815). Everything is plain C++20, with no machine learning library; LibTorch is only needed to run the network on a GPU ([AlphaZero on a GPU](#alphazero-on-a-gpu)).
 
 ### Usage
 ```bash
@@ -316,17 +321,18 @@ make
 ./hex -s 5 -m "ALPHAZERO{model:Models/alphazero_5x5.bin}"
 ./hex -s 5 -g 20 -q -a -t 1 -m "(AZ{model:Models/alphazero_5x5.bin,time_ms:30}, MCTS{time_ms:30})"
 ```
-Engine parameters: `model` (required), `simulations` (default 400), `time_ms` (overrides `simulations`), `c_puct` (default 1.5), `threads` (independent searches whose root visit counts are added).
+Engine parameters: `model` (required), `simulations` (default 400), `time_ms` (overrides `simulations`), `c_puct` (default 1.5), `threads` (independent searches whose root visit counts are added), `device` (`native`, or with the LibTorch build `cpu`, `cuda`, `cuda:N`) and `batch` (leaves evaluated together by a search, default 1 with `native` and 8 with LibTorch).
 A model only plays on the board size it was trained for. Two models are provided in `Models/`: `alphazero_4x4.bin` and `alphazero_5x5.bin`.
 
 ### Files
 | File | Content |
 |---|---|
 | `hex_neural_network.h` | The network (forward and backward passes) and the Adam optimiser |
-| `hex_alphazero.h` | Board encoding, evaluators and the PUCT tree search |
+| `hex_alphazero.h` | Board encoding, evaluators and the PUCT tree search (sequential or batched) |
+| `hex_torch_network.h` | LibTorch version of the network, and the server that batches the evaluations of all the search threads (only in the `make TORCH=1` build) |
 | `hex_machine_alphazero.h` | The game engine (`HexMachineEngine` interface) |
 | `hex_alphazero_trainer.h`, `alphazero_train.cpp` | Self-play training |
-| `Tests/test_alphazero.cpp` | `make test`: gradient check, encoding and search tests, solver sanity checks |
+| `Tests/test_alphazero.cpp` | `make test`: gradient check, encoding and search tests (also batched), solver sanity checks; with `TORCH=1`, the LibTorch network against the C++ one |
 | `Tests/hex_solver.h`, `Tests/alphazero_oracle.cpp` | Exact solver for boards up to 4x4, and `make alphazero_oracle`: compares a model's moves with perfect play |
 
 ### How it works
@@ -345,6 +351,28 @@ where $P(a)$ is the network's prior. A new leaf is evaluated by the network, who
 2. The examples go into a replay buffer holding the most recent ones.
 3. *Training*: mini-batches drawn from the buffer, loss $-\sum_a \pi(a)\log p(a\mid s) + (z-v(s))^2$, Adam with weight decay.
 4. The model is saved, and regularly evaluated against `HexMachineMCTS`.
+
+### AlphaZero on a GPU
+Each simulation of the search needs one network evaluation, and a GPU is only useful if it evaluates many positions at once. Two things make the batches:
+
+1. **Batched search** (`hex_alphazero.h`). With a batch size $B>1$ a search descends the tree up to $B$ times before evaluating the leaves it reached in one call. So that the descents spread over different leaves, every node on the path of a leaf waiting for its evaluation counts a *virtual loss* (one more visit, lost for the player who moved there), removed when the real value is backed up. If a descent still reaches a leaf already in the batch, the batch is evaluated as it is. With $B=1$ this is exactly the sequential search.
+2. **Batch server** (`hex_torch_network.h`). All the search threads (self-play games, or the `threads` of the engine) send their batches to one server thread, which runs a single forward pass for all the requests waiting (as soon as every thread is waiting, or after 2 ms). With many threads the GPU then sees batches of hundreds of positions.
+
+The LibTorch network is the same network as `hex_neural_network.h` (same layers, same parameter order), so model files are interchangeable: a model trained on a GPU is played by the plain C++ build and the other way round. `make TORCH=1 test` checks that both give the same policy, value and gradients (to about $10^{-6}$).
+
+```bash
+make TORCH=1                      # LibTorch from the installed PyTorch (as on Kaggle and Colab)
+make TORCH=1 LIBTORCH=/path/to/libtorch   # or the unzipped C++ LibTorch from pytorch.org
+make TORCH=1 test
+
+# Training: many threads (they mostly wait for the GPU), batches of 16 leaves per search
+./alphazero_train -s 7 --device cuda -t 32 --search-batch 16 -i 100 -o Models/my_7x7.bin
+# Playing
+./hex -s 7 -m "AZ{model:Models/my_7x7.bin,device:cuda,threads:4,time_ms:500}"
+```
+`--device` / `device:` is `native` (the plain C++ network, the default), `cpu` (LibTorch on the CPU) or `cuda` / `cuda:N`. Switching between `make` and `make TORCH=1` rebuilds everything. In the LibTorch build each training iteration also prints the number of evaluations and the average number of positions per forward pass.
+
+Batching also pays off without a GPU: on the 2-core machine used for the tests, a short 4x4 training (25 iterations of 40 games, 80 simulations per move) took 98 s with the plain C++ network (2 threads), 145 s with LibTorch on the CPU without batching (2 threads), and 23 s with LibTorch on the CPU with 16 threads and batches of 16 leaves (112 positions per forward pass on average). With such short trainings the quality of the model varies a lot from one run to the next (the search found a winning move in 75% to 98% of the solver's positions, with either network), so these runs only show that the LibTorch training learns as the C++ one does.
 
 ### Results
 On **4x4** the exact solver gives the perfect move, so the model can be checked against perfect play: in 219 random positions where the player to move can force a win, a winning move is chosen by
@@ -384,14 +412,15 @@ On 5x5 the first player wins with correct play, so the *As Red* column is the te
 ### Limitations
 - Small networks trained on a CPU: boards larger than 5x5 need much more training (and probably bigger networks) before AlphaZero gets better than MCTS.
 - In self-play the first player wins almost every game (as it should on small boards), so the value head mostly sees won positions for Blue; on random 4x4 positions it predicts the winner correctly 77% of the time. Positions from a wider range of play (or the swap rule) would help.
-- The search tree is not reused from one move to the next, and network evaluations are not batched.
+- The search tree is not reused from one move to the next.
+- The batched search changes the search a little (virtual losses steer the descents of a batch away from each other), so with `native` the default batch size is 1. The GPU path has only been tested here with LibTorch on the CPU (the same code, `--device cpu`); the CUDA link line follows the PyTorch wheels' layout.
 
 ### History
 A first C++ attempt (December 2025, never committed) could not learn: its network had no backward pass and its training step was a placeholder, and its search mixed two sign conventions for the values. The code above is a rewrite. The Python/PyTorch prototype written before it is kept in [`Alphazero-python/`](Alphazero-python/) (its README describes that version).
 
 ----
 ## To Do
-- AlphaZero: train models for 7x7 and larger boards, reuse the search tree between moves, batch the network evaluations
+- AlphaZero: train models for 7x7 and larger boards (on a GPU), reuse the search tree between moves
 - Add the swap rule (to remove the first-player advantage)
 - Add opening book support
 - Implement transposition tables for graph isomorphism

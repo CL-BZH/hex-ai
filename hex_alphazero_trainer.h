@@ -21,18 +21,32 @@
  *     (gradients of the batch computed in parallel threads).
  *  4. The network is saved, and every 'eval_every' iterations it plays
  *     against the plain MCTS engine to measure progress.
+ *
+ * Device ('device'):
+ *   native  the hand-written network of hex_neural_network.h on the CPU
+ *   cpu     LibTorch on the CPU            } only in a build with
+ *   cuda    LibTorch on the GPU (cuda:N)   } 'make TORCH=1'
+ * With LibTorch, the self-play threads send their search batches to one
+ * BatchServer (hex_torch_network.h), which evaluates the requests of all the
+ * threads in a single forward pass: use many more threads than cores (the
+ * threads mostly wait for the GPU) and a search batch of 8-16 leaves.
  */
 
 #include <atomic>
 #include <deque>
 #include <iomanip>
 #include <iostream>
+#include <memory>
 #include <mutex>
 #include <numeric>
+#include <sstream>
 #include <thread>
 
 #include "hex_alphazero.h"
 #include "hex_machine_mcts.h"
+#ifdef HEX_USE_TORCH
+#include "hex_torch_network.h"
+#endif
 
 namespace az
 {
@@ -50,6 +64,8 @@ struct TrainConfig
   double lr{1e-3};
   double weight_decay{1e-4};
   uint threads{std::max(1u, std::thread::hardware_concurrency())};
+  std::string device{"native"};  // native, cpu or cuda[:N] (see above)
+  uint search_batch{0};  // leaves per evaluation, 0: 1 native, 16 LibTorch
   uint eval_every{5};
   uint eval_games{10};         // against MCTS, colors alternate
   uint eval_simulations{200};  // AlphaZero simulations per move in eval
@@ -78,6 +94,17 @@ public:
   {
     if (cfg.resume.empty()) net.init(seed_gen());
     n = net.cfg.board_size;
+    check_device(cfg.device);
+#ifdef HEX_USE_TORCH
+    if (cfg.device != "native")
+    {
+      torch_model = std::make_unique<hextorch::TorchModel>(
+          net, hextorch::parse_device(cfg.device), cfg.lr, cfg.weight_decay);
+      server = std::make_unique<hextorch::BatchServer>(*torch_model);
+    }
+#endif
+    search_batch =
+        cfg.search_batch ? cfg.search_batch : (cfg.device == "native" ? 1 : 16);
   }
 
   void run()
@@ -85,12 +112,15 @@ public:
     std::cout << "AlphaZero training on " << n << "x" << n << " board, "
               << "network: " << net.cfg.channels << " channels, "
               << net.cfg.blocks << " residual blocks, " << net.num_params()
-              << " parameters, " << cfg.threads << " threads\n";
+              << " parameters, " << cfg.threads << " threads, device "
+              << device_name() << ", search batch " << search_batch << "\n";
     for (uint it = 1; it <= cfg.iterations; ++it)
     {
+      batch_statistics();  // start counting the self-play evaluations now
       auto t0 = std::chrono::steady_clock::now();
       auto [moves, blue_wins] = self_play();
       auto t1 = std::chrono::steady_clock::now();
+      std::string batching = batch_statistics();
       auto [pl, vl] = train();
       auto t2 = std::chrono::steady_clock::now();
       net.save(cfg.output);
@@ -101,8 +131,8 @@ public:
                 << std::setprecision(0) << 100.0 * blue_wins / cfg.games
                 << "% | buffer " << buffer.size() << " | loss policy "
                 << std::setprecision(3) << pl << " value " << vl
-                << " | self-play " << secs(t0, t1) << "s, train "
-                << secs(t1, t2) << "s" << std::endl;
+                << " | self-play " << secs(t0, t1) << "s" << batching
+                << ", train " << secs(t1, t2) << "s" << std::endl;
 
       if (cfg.eval_every && (it % cfg.eval_every == 0 || it == cfg.iterations))
         evaluate();
@@ -122,8 +152,9 @@ public:
                           HexMachineMCTS::SelectionStrategy::VISITS,
                           cfg.eval_mcts_factor);
       std::mt19937 gen(seed_gen());
-      NetEvaluator evaluator(net);
+      auto evaluator = make_evaluator();
       SearchConfig scfg;
+      scfg.batch_size = search_batch;
       HexBoard board(n);
       uint to_move = blue_player;
       while (true)
@@ -131,7 +162,7 @@ public:
         uint r, c;
         if (to_move == az_color)
         {
-          Search s(board, to_move, evaluator, scfg, gen);
+          Search s(board, to_move, *evaluator, scfg, gen);
           s.run(cfg.eval_simulations);
           auto counts = s.visit_counts();
           uint best =
@@ -174,6 +205,48 @@ private:
   uint n;
   std::deque<Example> buffer;
   std::mutex buffer_mutex;
+  uint search_batch;
+#ifdef HEX_USE_TORCH
+  std::unique_ptr<hextorch::TorchModel> torch_model;
+  std::unique_ptr<hextorch::BatchServer> server;
+  uint64_t last_batches{0}, last_evaluated{0};
+#endif
+
+  std::string device_name() const
+  {
+#ifdef HEX_USE_TORCH
+    if (torch_model) return "LibTorch " + torch_model->device.str();
+#endif
+    return "native CPU";
+  }
+
+  // Evaluator for one thread
+  std::unique_ptr<Evaluator> make_evaluator()
+  {
+#ifdef HEX_USE_TORCH
+    if (server) return std::make_unique<hextorch::TorchEvaluator>(*server, n);
+#endif
+    return std::make_unique<NetEvaluator>(net);
+  }
+
+  // Average number of positions per forward pass since the last call
+  std::string batch_statistics()
+  {
+#ifdef HEX_USE_TORCH
+    if (server)
+    {
+      uint64_t b = server->batches() - last_batches;
+      uint64_t e = server->evaluated() - last_evaluated;
+      last_batches = server->batches();
+      last_evaluated = server->evaluated();
+      std::ostringstream os;
+      os << std::fixed << std::setprecision(1) << " (" << e << " evaluations, "
+         << (b ? double(e) / b : 0.0) << " per batch)";
+      return os.str();
+    }
+#endif
+    return "";
+  }
 
   static double secs(std::chrono::steady_clock::time_point a,
                      std::chrono::steady_clock::time_point b)
@@ -184,9 +257,10 @@ private:
   // One self-play game. Returns the examples and the winner.
   std::pair<std::vector<Example>, uint> play_game(std::mt19937& gen)
   {
-    NetEvaluator evaluator(net);
+    auto evaluator = make_evaluator();
     SearchConfig scfg;
     scfg.simulations = cfg.simulations;
+    scfg.batch_size = search_batch;
     scfg.root_noise = true;
     scfg.dirichlet_alpha = 10.0 / (n * n);
 
@@ -202,7 +276,7 @@ private:
     uint winner = blue_player;
     for (uint move = 0;; ++move)
     {
-      Search s(board, to_move, evaluator, scfg, gen);
+      Search s(board, to_move, *evaluator, scfg, gen);
       s.run(cfg.simulations);
       std::vector<float> counts = s.visit_counts();
       float total = std::accumulate(counts.begin(), counts.end(), 0.0f);
@@ -287,6 +361,9 @@ private:
   std::pair<double, double> train()
   {
     if (buffer.empty()) return {0, 0};
+#ifdef HEX_USE_TORCH
+    if (torch_model) return train_torch();
+#endif
     const uint T = cfg.threads;
     std::vector<std::vector<float>> grads(T,
                                           std::vector<float>(net.num_params()));
@@ -331,6 +408,34 @@ private:
     double count = double(cfg.steps) * cfg.batch;
     return {total_pl / count, total_vl / count};
   }
+
+#ifdef HEX_USE_TORCH
+  // Same as train() with LibTorch (AdamW on the whole batch at once); the
+  // C++ network 'net' is then updated, to be saved
+  std::pair<double, double> train_torch()
+  {
+    const size_t P = n * n, S = P * hexnn::input_planes;
+    std::uniform_int_distribution<size_t> pick(0, buffer.size() - 1);
+    std::vector<float> planes(cfg.batch * S), pi(cfg.batch * P), z(cfg.batch);
+    double total_pl = 0, total_vl = 0;
+    for (uint step = 0; step < cfg.steps; ++step)
+    {
+      for (uint k = 0; k < cfg.batch; ++k)
+      {
+        const Example& e = buffer[pick(seed_gen)];
+        std::copy(e.planes.begin(), e.planes.end(), planes.begin() + k * S);
+        std::copy(e.pi.begin(), e.pi.end(), pi.begin() + k * P);
+        z[k] = e.z;
+      }
+      auto [p, v] = torch_model->train_step(planes, pi, z);
+      total_pl += p;
+      total_vl += v;
+    }
+    net = torch_model->to_hexnet();
+    double count = double(cfg.steps) * cfg.batch;
+    return {total_pl / count, total_vl / count};
+  }
+#endif
 };
 
 }  // namespace az
