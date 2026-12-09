@@ -846,6 +846,8 @@ print(f"New network win rate: {win_rate:.1%}")
 
 ## Performance Analysis
 
+> **Note**: the figures in this section are illustrative, not measured (some are implausible: Pure Monte Carlo should beat a random player far more often than 35-43% of the time). Measured results come from [`Notebooks/strength_comparison.ipynb`](../Notebooks/strength_comparison.ipynb).
+
 ### Simulation Budget vs Strength
 
 **5×5 Hex board**:
@@ -956,4 +958,31 @@ Hardware:           RTX 3070 or better
    - See why uniform sampling is inefficient
 
 2. **UCB1 and Multi-Armed Bandits**
-   - Learn the exploration/exploitation tr
+   - Learn the exploration/exploitation trade-off on the simplest case: choosing between several slot machines with unknown payoffs
+   - UCB1 adds to each average reward an exploration bonus that shrinks as the arm is tried more often
+
+3. **MCTS**
+   - UCB1 applied at every node of a growing tree: see the [main README](../README.md#4-hexmachinemcts-monte-carlo-tree-search), the [MCTS Visualizer](https://CL-BZH.github.io/MCTS-Visualizer/) and [`Docs/mcts.pdf`](../Docs/mcts.pdf)
+   - Run `NaiveMCTS` with `log_tree=True` to follow the tree as it grows
+
+4. **AlphaZero**
+   - The random playout is replaced by a learned value, and UCB1 by PUCT with learned priors
+   - Read `AlphaZeroMCTS` next to the [AlphaZero section](../README.md#alphazero) of the main README, which describes the C++ version of the same algorithm
+
+### References
+
+- P. Auer, N. Cesa-Bianchi, P. Fischer, *Finite-time Analysis of the Multiarmed Bandit Problem*, Machine Learning, 2002 (UCB1)
+- L. Kocsis, C. Szepesvári, *Bandit Based Monte-Carlo Planning*, ECML 2006 (UCT: UCB1 applied to trees)
+- C. Browne et al., *A Survey of Monte Carlo Tree Search Methods*, IEEE Transactions on Computational Intelligence and AI in Games, 2012
+- D. Silver et al., *Mastering Chess and Shogi by Self-Play with a General Reinforcement Learning Algorithm*, 2017, [arXiv:1712.01815](https://arxiv.org/abs/1712.01815) (AlphaZero)
+- T. Anthony, Z. Tian, D. Barber, *Thinking Fast and Slow with Deep Learning and Tree Search*, NeurIPS 2017 (Expert Iteration, applied to Hex)
+
+---
+
+## Future Improvements
+
+- **Batched self-play**: play many games at once and evaluate their positions in one batch, so that a GPU is really used (today the search evaluates one position at a time)
+- **Tree reuse**: keep the subtree of the move played instead of starting each search from scratch
+- **Swap rule**: remove the first player's advantage, so that self-play is not dominated by first-player wins
+- **Larger boards** (7x7, 9x9), which need the points above to be trained in a reasonable time
+- **Measured results**: replace the illustrative figures of this README with the tables produced by [`Notebooks/strength_comparison.ipynb`](../Notebooks/strength_comparison.ipynb)
