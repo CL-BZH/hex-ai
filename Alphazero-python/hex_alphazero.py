@@ -729,7 +729,8 @@ class AlphaZeroMCTS:
     2. Evaluate position directly (value)
     """
 
-    def __init__(self, network, num_simulations=100, c_puct=3.0, device='cpu'):
+    def __init__(self, network, num_simulations=100, c_puct=3.0, device='cpu',
+                 root_noise=True):
         """
         Initialize AlphaZero MCTS
 
@@ -738,21 +739,29 @@ class AlphaZeroMCTS:
             num_simulations: Number of MCTS iterations
             c_puct: Exploration constant (like UCB1's c)
             device: 'cpu' or 'cuda'
+            root_noise: add Dirichlet noise to the root priors. Needed in
+                self-play (exploration), but it weakens the player in real
+                games, so AlphaZeroPlayer turns it off
         """
         self.network = network
         self.num_simulations = num_simulations
         self.c_puct = c_puct
         self.device = device
+        self.root_noise = root_noise
 
     def search(self, game_state):
+        # Inference mode: BatchNorm must use its running statistics (the
+        # network is left in training mode by AlphaZeroTrainer._train_network)
+        self.network.eval()
+
         # 1. Initialize root and EXPAND it immediately so children exist
         root = MCTSNode(game_state.clone())
         player = root.game_state.current_player
         self._expand_and_evaluate(root)
 
-        # 2. Add Dirichlet Noise to root priors
+        # 2. Add Dirichlet Noise to root priors (self-play only)
         legal_moves = list(root.children.keys())
-        if len(legal_moves) > 0:
+        if self.root_noise and len(legal_moves) > 0:
             noise = np.random.dirichlet([0.03] * len(legal_moves))
             for i, move in enumerate(legal_moves):
                 root.children[move].prior = root.children[move].prior * 0.75 + noise[i] * 0.25
@@ -1192,7 +1201,7 @@ class NaiveMCTSPlayer(HexPlayer):
 class AlphaZeroPlayer(HexPlayer):
     """Player using AlphaZero (deep tree, NN guidance)"""
     def __init__(self, network=None, model_path=None,
-                 num_simulations=100, device='cpu'):
+                 num_simulations=100, device='cpu', verbose=True):
         """
         Initialize AlphaZero player
 
@@ -1201,8 +1210,10 @@ class AlphaZeroPlayer(HexPlayer):
             model_path: Path to saved model (optional)
             num_simulations: MCTS simulations per move
             device: 'cpu' or 'cuda'
+            verbose: print the top moves considered at each move
         """
         self.device = device
+        self.verbose = verbose
         self.num_simulations = num_simulations
 
         if network is not None:
@@ -1212,7 +1223,8 @@ class AlphaZeroPlayer(HexPlayer):
         else:
             raise ValueError("Either network or model_path must be provided")
 
-        self.mcts = AlphaZeroMCTS(self.network, num_simulations=num_simulations, device=device)
+        self.mcts = AlphaZeroMCTS(self.network, num_simulations=num_simulations,
+                                  device=device, root_noise=False)
 
     def _load_model(self, model_path):
         """Load trained model from file"""
@@ -1224,8 +1236,17 @@ class AlphaZeroPlayer(HexPlayer):
         else:
             board_size = 5  # default
 
-        network = HexNetwork(board_size).to(self.device)
-        network.load_state_dict(checkpoint['network_state_dict'])
+        # The number of residual blocks and of channels depend on the board
+        # size used for training (see train_alphazero): read them from the
+        # saved weights
+        state = checkpoint['network_state_dict']
+        num_res_blocks = 1 + max(int(k.split('.')[1]) for k in state
+                                 if k.startswith('res_blocks.'))
+        num_channels = state['conv_input.weight'].shape[0]
+
+        network = HexNetwork(board_size, num_res_blocks,
+                             num_channels).to(self.device)
+        network.load_state_dict(state)
         network.eval()  # Set to evaluation mode
 
         print(f"Loaded AlphaZero model from {model_path}")
@@ -1238,16 +1259,17 @@ class AlphaZeroPlayer(HexPlayer):
         legal_moves = game_state.get_legal_moves()
         legal_indices = [game_state.move_to_index(m) for m in legal_moves]
 
-        # DEBUG: Show top moves
-        sorted_moves = sorted(zip(legal_moves, move_probs[legal_indices]),
-                              key=lambda x: x[1], reverse=True)
-        print(f"\nAlphaZero thinking:")
-        for move, prob in sorted_moves[:5]:
-            print(f"  {move}: {prob:.3f}")
-
         best_idx = legal_indices[np.argmax(move_probs[legal_indices])]
         best_move = game_state.index_to_move(best_idx)
-        print(f"Selected: {best_move}")
+
+        if self.verbose:
+            # Show top moves
+            sorted_moves = sorted(zip(legal_moves, move_probs[legal_indices]),
+                                  key=lambda x: x[1], reverse=True)
+            print(f"\nAlphaZero thinking:")
+            for move, prob in sorted_moves[:5]:
+                print(f"  {move}: {prob:.3f}")
+            print(f"Selected: {best_move}")
         return best_move
 
 

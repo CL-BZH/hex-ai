@@ -347,6 +347,9 @@ On **4x4** the exact solver gives the perfect move, so the model can be checked 
 
 On **5x5** (the provided model, 60 iterations, 20-25 minutes on 2 cores) the evaluation against MCTS with a fixed budget of 1,000 iterations per move went from 5/10 wins at iteration 10 to 10/10 at iteration 60. With the **same thinking time per move** (one thread each, colors swapped at every game) AlphaZero won 11-9 at 10 ms and at 30 ms per move: it never lost as Blue and won once as Red. At 200 ms both engines won all their games as Blue (10-10), which is expected: the first player wins on 5x5 with correct play, and both find the win.
 
+### Measuring the strength
+[`Notebooks/strength_comparison.ipynb`](Notebooks/strength_comparison.ipynb) trains the C++ and the Python AlphaZero and measures all the engines against each other at equal time per move (colors swapped at every game, results by color with 95% confidence intervals). It runs on Kaggle or Colab (with a GPU for the Python training) and prints result tables ready to paste here.
+
 ### Limitations
 - Small networks trained on a CPU: boards larger than 5x5 need much more training (and probably bigger networks) before AlphaZero gets better than MCTS.
 - In self-play the first player wins almost every game (as it should on small boards), so the value head mostly sees won positions for Blue; on random 4x4 positions it predicts the winner correctly 77% of the time. Positions from a wider range of play (or the swap rule) would help.

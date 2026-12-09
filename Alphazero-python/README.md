@@ -262,7 +262,7 @@ value = neural_network.evaluate(state)  # Fast, strong!
 
 ### Strength Comparison (5×5 Hex)
 
-> **Note**: the figures in this section and in the win rate matrix below are illustrative orders of magnitude, not measured results. Use `play_tournament()` to measure them.
+> **Note**: the figures in this section and in the win rate matrix below are illustrative orders of magnitude, not measured results. To measure them, run [`Notebooks/strength_comparison.ipynb`](../Notebooks/strength_comparison.ipynb) (on Kaggle or Colab with a GPU).
 
 With equal time budget (10 seconds per move):
 
