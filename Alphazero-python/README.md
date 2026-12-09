@@ -141,12 +141,13 @@ Where:
 
 #### Naive MCTS Implementation
 
-Our "Naive MCTS" is actually a **Flat Monte Carlo** with one key difference:
+`NaiveMCTS` is a standard MCTS. "Naive" refers to its **random playouts**, not to the shape of its tree:
 
-- **Tree depth**: Only explores immediate moves (depth 1)
-- **Opponent model**: Assumes opponent plays randomly
-- **UCB1 selection**: Adaptively focuses on promising moves
+- **Tree depth**: the tree grows as deep as the simulations take it (one new node per simulation)
+- **Opponent model**: *inside the tree* the opponent plays to win. Each node stores its value from the point of view of the player who made the move leading to it, the value changes sign at each level during backpropagation, and UCB1 maximises the value of the player choosing at that node. Below the tree, the random playout assumes that *both* players play randomly
+- **UCB1 selection**: adaptively focuses the simulations on promising moves, for both players
 
+At the root, for example:
 ```
 Iteration 1: Try move A → runs simulation → A looks good
 Iteration 2: UCB1 says "try A again" → A still good
@@ -155,6 +156,7 @@ Iteration 4: UCB1 says "try A again" → A gets more confident
 ...
 Result: Most simulations spent on move A
 ```
+The same happens at every node of the tree, where the opponent's replies to A are tried and the best ones get most of the simulations. That is what makes MCTS stronger than Pure Monte Carlo, which evaluates each move with random play only (it assumes a random opponent everywhere).
 
 #### Adaptive Simulation Allocation
 
@@ -214,8 +216,8 @@ AlphaZero combines three powerful ideas:
 | **Simulation** | Random playout | Neural network evaluation |
 | **Move selection** | UCB1 | PUCT (UCB with prior) |
 | **Training** | None | Self-play reinforcement learning |
-| **Opponent model** | Random | Optimal (via tree) |
-| **Tree depth** | 1 level | Multi-level |
+| **Opponent model** | Plays to win inside the tree, random in the playouts | Plays to win inside the tree; leaves valued as if both play like the network |
+| **Tree depth** | Multi-level | Multi-level |
 | **Domain knowledge** | None | Learned patterns |
 
 #### PUCT Formula
@@ -255,10 +257,12 @@ value = neural_network.evaluate(state)  # Fast, strong!
 | Algorithm | Tree Building | Simulations/Move | Memory | Per-Simulation Cost |
 |-----------|--------------|------------------|---------|-------------------|
 | Pure Monte Carlo | ❌ None | 500-5000 | Minimal | Low |
-| Naive MCTS | ✅ Depth 1 | 500-5000 | Low | Low |
+| Naive MCTS | ✅ Multi-level | 500-5000 | Low | Low |
 | AlphaZero | ✅ Multi-level | 100-800 | High | Medium (NN forward pass) |
 
 ### Strength Comparison (5×5 Hex)
+
+> **Note**: the figures in this section and in the win rate matrix below are illustrative orders of magnitude, not measured results. Use `play_tournament()` to measure them.
 
 With equal time budget (10 seconds per move):
 
@@ -280,9 +284,9 @@ For a game with branching factor `b`, depth `d`, and `n` simulations:
 | Naive MCTS | `O(n × d)` | `n` simulations, focused on good moves |
 | AlphaZero | `O(n × log(b))` | NN evaluation + shallow tree search |
 
-### Win Rate Matrix (from tournaments)
+### Win Rate Matrix (illustrative)
 
-After 100 games on 5×5 board:
+Expected shape of the results on a 5×5 board (not measured):
 
 ```
               vs Pure MC   vs Naive MCTS   vs AlphaZero
@@ -684,7 +688,7 @@ hex_alphazero.py
 │
 ├── 5. NAIVE MCTS
 │   └── NaiveMCTS class
-│       ├── Flat (depth-1) tree
+│       ├── Deep tree (one node added per simulation)
 │       ├── UCB1 selection
 │       └── Random simulation
 │
