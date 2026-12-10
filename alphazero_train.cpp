@@ -3,6 +3,9 @@
  *
  *   ./alphazero_train -s 5 -i 40 -o Models/alphazero_5x5.bin
  *
+ * On a GPU (LibTorch build, see the Makefile):
+ *   ./alphazero_train -s 7 --device cuda -t 32 -o Models/alphazero_7x7.bin
+ *
  * The model file can then be used by the game:
  *   ./hex -s 5 -m "ALPHAZERO{model:Models/alphazero_5x5.bin}"
  */
@@ -48,6 +51,15 @@ static void usage(const char* prog)
       << "      --lr X             Adam learning rate (default " << d.lr
       << ")\n"
       << "  -t, --threads N        threads (default " << d.threads << ")\n"
+      << "      --device D         native (default), or with the LibTorch "
+         "build (make TORCH=1):\n"
+      << "                         cpu, cuda or cuda:N (GPU: use many more "
+         "threads than\n"
+      << "                         cores, e.g. -t 32, the threads mostly "
+         "wait for the GPU)\n"
+      << "      --search-batch N   leaves evaluated together by each search "
+         "(default:\n"
+      << "                         1 native, 16 LibTorch)\n"
       << "      --seed N           random seed (default: random)\n\n"
       << "Evaluation against MCTS:\n"
       << "      --eval-every N     every N iterations, 0 to disable (default "
@@ -110,6 +122,10 @@ int main(int argc, char* argv[])
         cfg.lr = std::stod(value());
       else if (a == "-t" || a == "--threads")
         cfg.threads = std::max(1u, num());
+      else if (a == "--device")
+        cfg.device = value();
+      else if (a == "--search-batch")
+        cfg.search_batch = num();
       else if (a == "--seed")
         cfg.seed = num();
       else if (a == "--eval-every")

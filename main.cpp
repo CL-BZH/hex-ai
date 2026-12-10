@@ -46,6 +46,8 @@ struct MachineConfig
   std::string az_model;
   unsigned int az_simulations;
   double az_c_puct;
+  std::string az_device;
+  unsigned int az_batch;
 
   // Optional name shown in messages and statistics
   std::string name;
@@ -65,6 +67,8 @@ struct MachineConfig
         mcts_virtual_loss(1),
         az_simulations(400),
         az_c_puct(1.5),
+        az_device("native"),
+        az_batch(0),
         time_ms(0),
         stats_ptr(nullptr)
   {
@@ -162,6 +166,12 @@ void show_help(const char* program_name)
                "1.5)\n";
   std::cout << "  threads                  Independent searches whose visits "
                "are added\n";
+  std::cout << "  device                   native (default), or with "
+               "'make TORCH=1':\n"
+               "                           cpu, cuda or cuda:N (LibTorch)\n";
+  std::cout << "  batch                    Leaves evaluated together by a "
+               "search\n"
+               "                           (default: 1 native, 8 LibTorch)\n";
   std::cout << "\nMC Parameters:\n";
   std::cout
       << "  threads                  Number of threads (default: system)\n";
@@ -327,6 +337,14 @@ MachineConfig parse_single_machine_config(const std::string& config_str,
       else if (key == "c_puct" && config.type == MachineConfig::Type::ALPHAZERO)
       {
         config.az_c_puct = std::stod(value);
+      }
+      else if (key == "device" && config.type == MachineConfig::Type::ALPHAZERO)
+      {
+        config.az_device = value;
+      }
+      else if (key == "batch" && config.type == MachineConfig::Type::ALPHAZERO)
+      {
+        config.az_batch = std::stoi(value);
       }
       else if (key == "time_ms" &&
                (config.type == MachineConfig::Type::MCTS ||
@@ -599,7 +617,8 @@ std::unique_ptr<HexMachineEngine> make_machine(const MachineConfig& cfg,
             "ALPHAZERO needs a model file, e.g. ALPHAZERO{model:file.bin}");
       machine = std::make_unique<HexMachineAlphaZero>(
           board_size, cfg.az_model, cfg.threads, cfg.quiet_mode, cfg.stats_ptr,
-          cfg.az_simulations, cfg.time_ms, cfg.az_c_puct);
+          cfg.az_simulations, cfg.time_ms, cfg.az_c_puct, cfg.az_device,
+          cfg.az_batch);
       break;
   }
   if (!cfg.name.empty()) machine->set_label(cfg.name);
