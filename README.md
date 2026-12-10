@@ -366,7 +366,9 @@ make TORCH=1 LIBTORCH=/path/to/libtorch   # or the unzipped C++ LibTorch from py
 make TORCH=1 test
 
 # Training: many threads (they mostly wait for the GPU), batches of 16 leaves per search
-./alphazero_train -s 7 --device cuda -t 32 --search-batch 16 -i 100 -o Models/my_7x7.bin
+# (--hours: stop before an iteration that would end after this time budget)
+./alphazero_train -s 7 --device cuda -t 32 --search-batch 16 -i 200 --hours 2 \
+    --channels 64 --blocks 4 -o Models/my_7x7.bin
 # Playing
 ./hex -s 7 -m "AZ{model:Models/my_7x7.bin,device:cuda,threads:4,time_ms:500}"
 ```
@@ -407,7 +409,7 @@ Each training settles on its own opening (the network of run 1 plays the center,
 On 5x5 the first player wins with correct play, so the *As Red* column is the telling one: it counts the games where an engine punished a losing mistake of its opponent. AlphaZero never lost as Blue, and as Red it beat MCTS 7 times while MCTS never beat it; both tree searches beat Monte Carlo as Red most of the time. AlphaZero is clearly stronger than Monte Carlo and stronger than MCTS, though the 47-66% interval shows that 100 games barely separate the two tree searches on a board this small.
 
 ### Measuring the strength
-[`Notebooks/strength_comparison.ipynb`](Notebooks/strength_comparison.ipynb) trains the C++ and the Python AlphaZero and measures all the engines against each other at equal time per move (colors swapped at every game, results by color with 95% confidence intervals). It runs on Kaggle or Colab (with or without a GPU) and prints result tables ready to paste here. The Python results, and why the Python AlphaZero of that run lost (two flaws of its self-play, fixed since), are in [`Alphazero-python/README.md`](Alphazero-python/README.md#strength-comparison-55-hex-measured).
+[`Notebooks/strength_comparison.ipynb`](Notebooks/strength_comparison.ipynb) trains the C++ and the Python AlphaZero and measures all the engines against each other at equal time per move (colors swapped at every game, results by color with 95% confidence intervals). It runs on Kaggle or Colab (with or without a GPU) and prints result tables ready to paste here. For boards larger than 5x5 (7x7 by default) it splits the work so that a GPU quota is spent on training only: a GPU session trains the C++ AlphaZero (`CPP_MODE = 'train'`), and a CPU session plays the games with the model committed in `Models/` (`CPP_MODE = 'games'`); the Python engines are off by default (`RUN_PYTHON`). The Python results, and why the Python AlphaZero of that run lost (two flaws of its self-play, fixed since), are in [`Alphazero-python/README.md`](Alphazero-python/README.md#strength-comparison-55-hex-measured).
 
 ### Limitations
 - Small networks trained on a CPU: boards larger than 5x5 need much more training (and probably bigger networks) before AlphaZero gets better than MCTS.

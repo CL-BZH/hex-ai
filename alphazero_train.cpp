@@ -60,6 +60,9 @@ static void usage(const char* prog)
       << "      --search-batch N   leaves evaluated together by each search "
          "(default:\n"
       << "                         1 native, 16 LibTorch)\n"
+      << "      --hours H          time budget: stops before an iteration "
+         "that would end\n"
+      << "                         after H hours (default: no limit)\n"
       << "      --seed N           random seed (default: random)\n\n"
       << "Evaluation against MCTS:\n"
       << "      --eval-every N     every N iterations, 0 to disable (default "
@@ -126,6 +129,8 @@ int main(int argc, char* argv[])
         cfg.device = value();
       else if (a == "--search-batch")
         cfg.search_batch = num();
+      else if (a == "--hours")
+        cfg.hours = std::stod(value());
       else if (a == "--seed")
         cfg.seed = num();
       else if (a == "--eval-every")

@@ -70,6 +70,8 @@ struct TrainConfig
   uint eval_games{10};         // against MCTS, colors alternate
   uint eval_simulations{200};  // AlphaZero simulations per move in eval
   uint eval_mcts_factor{40};   // MCTS iterations_factor in eval
+  double hours{0};  // time budget: no iteration is started that would end
+                    // after it (0: no limit)
   std::string output{"alphazero_model.bin"};
   std::string resume;  // model file to start from (empty: random network)
   uint seed{0};        // 0: random
@@ -114,6 +116,7 @@ public:
               << net.cfg.blocks << " residual blocks, " << net.num_params()
               << " parameters, " << cfg.threads << " threads, device "
               << device_name() << ", search batch " << search_batch << "\n";
+    const auto start = std::chrono::steady_clock::now();
     for (uint it = 1; it <= cfg.iterations; ++it)
     {
       batch_statistics();  // start counting the self-play evaluations now
@@ -136,6 +139,21 @@ public:
 
       if (cfg.eval_every && (it % cfg.eval_every == 0 || it == cfg.iterations))
         evaluate();
+
+      // Time budget: stop if one more iteration (as long as the average one
+      // so far) would end after it
+      if (cfg.hours > 0 && it < cfg.iterations)
+      {
+        double elapsed = secs(start, std::chrono::steady_clock::now());
+        if (elapsed + elapsed / it > cfg.hours * 3600)
+        {
+          std::cout << "Time budget of " << std::defaultfloat << cfg.hours
+                    << " h reached: stopped " << "after " << it
+                    << " iterations (" << std::setprecision(0) << elapsed / 60
+                    << " min)" << std::endl;
+          break;
+        }
+      }
     }
     std::cout << "Model saved to " << cfg.output << std::endl;
   }
