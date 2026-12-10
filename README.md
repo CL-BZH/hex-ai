@@ -366,10 +366,12 @@ On **5x5** the provided model (`Models/alphazero_5x5.bin`, trained with `alphaze
 | AlphaZero | Monte Carlo | 89% | 81-94% | 50/50 | 39/50 |
 | MCTS | Monte Carlo | 78% | 69-85% | 47/50 | 31/50 |
 
+A second, independent run of the notebook on Kaggle (new training of the network, new games) gave 58% (48-67%), 86% (78-91%) and 76% (67-83%) for the same three pairs.
+
 On 5x5 the first player wins with correct play, so the *As Red* column is the telling one: it counts the games where an engine punished a losing mistake of its opponent. AlphaZero never lost as Blue, and as Red it beat MCTS 7 times while MCTS never beat it; both tree searches beat Monte Carlo as Red most of the time. AlphaZero is clearly stronger than Monte Carlo and stronger than MCTS, though the 47-66% interval shows that 100 games barely separate the two tree searches on a board this small.
 
 ### Measuring the strength
-[`Notebooks/strength_comparison.ipynb`](Notebooks/strength_comparison.ipynb) trains the C++ and the Python AlphaZero and measures all the engines against each other at equal time per move (colors swapped at every game, results by color with 95% confidence intervals). It runs on Kaggle or Colab (with a GPU for the Python training) and prints result tables ready to paste here.
+[`Notebooks/strength_comparison.ipynb`](Notebooks/strength_comparison.ipynb) trains the C++ and the Python AlphaZero and measures all the engines against each other at equal time per move (colors swapped at every game, results by color with 95% confidence intervals). It runs on Kaggle or Colab (with or without a GPU) and prints result tables ready to paste here. The Python results, and why the Python AlphaZero of that run lost (two flaws of its self-play, fixed since), are in [`Alphazero-python/README.md`](Alphazero-python/README.md#strength-comparison-55-hex-measured).
 
 ### Limitations
 - Small networks trained on a CPU: boards larger than 5x5 need much more training (and probably bigger networks) before AlphaZero gets better than MCTS.

@@ -212,19 +212,33 @@ value = neural_network.evaluate(state)  # Fast, strong!
 | Naive MCTS | ✅ Multi-level | 500-5000 | Low | Low |
 | AlphaZero | ✅ Multi-level | 100-800 | High | Medium (NN forward pass) |
 
-### Strength Comparison (5×5 Hex)
+### Strength Comparison (5×5 Hex, measured)
 
-> **Note**: the figures in this section and in the win rate matrix below are illustrative orders of magnitude, not measured results. To measure them, run [`Notebooks/strength_comparison.ipynb`](../Notebooks/strength_comparison.ipynb) (on Kaggle or Colab with a GPU).
+Measured with [`Notebooks/strength_comparison.ipynb`](../Notebooks/strength_comparison.ipynb) on a Kaggle CPU session (2026-12-10): about 1 s per move for each engine (simulations per move calibrated: Pure MC 211 per candidate move, Naive MCTS 2655, AlphaZero 530), colors swapped at every game, 60 games per pair, 95% Wilson intervals. AlphaZero: 64 channels, 4 residual blocks, 40 training iterations.
 
-With equal time budget (10 seconds per move):
+| Engine | Opponent | Win rate | 95% interval | As Blue | As Red | s/move (engine) | s/move (opponent) |
+|---|---|---|---|---|---|---|---|
+| AlphaZero | Naive MCTS | 25% | 16-37% | 13/30 | 2/30 | 1.08 | 1.14 |
+| AlphaZero | Pure MC | 40% | 29-53% | 19/30 | 5/30 | 1.09 | 1.30 |
+| Naive MCTS | Pure MC | 58% | 46-70% | 21/30 | 14/30 | 1.16 | 1.34 |
 
-```
-Pure Monte Carlo:    ~5000 simulations → Beginner level
-Naive MCTS:          ~5000 simulations → Intermediate level
-AlphaZero:           ~400 simulations  → Advanced level ⭐
-```
+(Pure MC used about 30% more time than its budget, which favours it.)
 
-**Key Insight**: AlphaZero's neural network is so strong that 400 guided simulations beat 5000 random simulations!
+**This AlphaZero had learned nothing about the opening**: its network gave exactly the same probability (0.04) to every cell of the empty board and a value of about 0 to the empty board, where the first player wins. Two flaws of the self-play, fixed since that run, explain it:
+
+1. The first 3 moves of every self-play game were random and stored with a **uniform policy target**. The empty board was always one of these positions, so the network learned exactly that: no preference in the opening, which is where a small board is decided. The random opening moves are no longer stored, and the targets are always the search's visit counts.
+2. The root noise was drawn from Dirichlet(0.03), the value AlphaZero used for Go (361 moves). With a few dozen moves it puts almost all the noise on **one random move per search**, which then collects many visits, pollutes the policy target and is often played. The parameter is now 10 / (number of legal moves), AlphaZero's rule of thumb. Moves are also sampled from the visit counts only for the first `board_size + 1` moves (then the most visited move is played), so that the results of the games say something about the positions.
+
+The same training budget on **4×4** (30 iterations of 40 games, 100 simulations, 64 channels, 4 blocks), before and after the fixes:
+
+| | Before | After |
+|---|---|---|
+| Policy mass on the 4 winning first moves (uniform: 25%) | 25% | **77%** |
+| Value of the empty board for Blue (should be positive) | -0.02 | **+0.61** |
+| Value after Blue's winning first move, Red to move (should be negative) | -0.44 | **-0.92** |
+| Blue wins in self-play (Blue wins with correct play) | 32-48% | **85-95%** |
+
+The 5×5 comparison above still has to be run again with the fixed self-play.
 
 ### Time Complexity Analysis
 
@@ -234,31 +248,7 @@ For a game with branching factor `b`, depth `d`, and `n` simulations:
 |-----------|--------------|-------------|
 | Pure MC | `O(b × n × d)` | Evaluate all `b` moves with `n` sims each |
 | Naive MCTS | `O(n × d)` | `n` simulations, focused on good moves |
-| AlphaZero | `O(n × log(b))` | NN evaluation + shallow tree search |
-
-### Win Rate Matrix (illustrative)
-
-Expected shape of the results on a 5×5 board (not measured):
-
-```
-              vs Pure MC   vs Naive MCTS   vs AlphaZero
-Pure MC           —             30%              10%
-Naive MCTS       70%             —               25%
-AlphaZero        90%            75%               —
-```
-
-### Simulation Efficiency
-
-How many random playouts equal one neural network evaluation?
-
-```
-1 NN evaluation ≈ 50-100 random simulations
-
-Proof:
-- AlphaZero with 200 NN-guided sims beats Naive MCTS with 5000 random sims
-- 200 NN-guided sims ≈ 10000-20000 effective random simulations
-- Efficiency gain: 50-100×
-```
+| AlphaZero | `O(n × (b + C_NN))` | `n` simulations, each evaluating the network once (cost `C_NN`) and creating the children of the new node; no playout |
 
 ---
 
@@ -846,7 +836,7 @@ print(f"New network win rate: {win_rate:.1%}")
 
 ## Performance Analysis
 
-> **Note**: the figures in this section are illustrative, not measured (some are implausible: Pure Monte Carlo should beat a random player far more often than 35-43% of the time). Measured results come from [`Notebooks/strength_comparison.ipynb`](../Notebooks/strength_comparison.ipynb).
+> **Note**: the figures in this section are illustrative, not measured (some are implausible: Pure Monte Carlo should beat a random player far more often than 35-43% of the time). Measured results are in [Strength Comparison](#strength-comparison-55-hex-measured).
 
 ### Simulation Budget vs Strength
 

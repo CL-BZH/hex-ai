@@ -762,7 +762,11 @@ class AlphaZeroMCTS:
         # 2. Add Dirichlet Noise to root priors (self-play only)
         legal_moves = list(root.children.keys())
         if self.root_noise and len(legal_moves) > 0:
-            noise = np.random.dirichlet([0.03] * len(legal_moves))
+            # alpha ~ 10 / (number of legal moves), AlphaZero's rule of thumb
+            # (0.03 is the value used for Go, with 361 moves: with a few dozen
+            # moves it puts almost all the noise on a single random move)
+            alpha = 10.0 / len(legal_moves)
+            noise = np.random.dirichlet([alpha] * len(legal_moves))
             for i, move in enumerate(legal_moves):
                 root.children[move].prior = root.children[move].prior * 0.75 + noise[i] * 0.25
 
@@ -903,35 +907,50 @@ class AlphaZeroMCTS:
 # =============================================================================
 # 7. IMPROVED SELF-PLAY AND TRAINING
 # =============================================================================
-def play_game(network, board_size=5, num_simulations=100, device='cpu', forced_plies=3):
+def play_game(network, board_size=5, num_simulations=100, device='cpu',
+              forced_plies=0, temperature_moves=None):
+    """
+    Play one self-play game and return its training examples.
+
+    Every position is searched and stored with the search's visit counts
+    as policy target. Exploration comes from the Dirichlet noise added to
+    the root priors and from sampling the first 'temperature_moves' moves
+    in proportion to the visit counts (temperature 1); after that the most
+    visited move is played, so that the result of the game says something
+    about the positions (with sampling until the end, games are decided by
+    random mistakes and the value head learns little).
+
+    forced_plies: number of random opening moves to diversify the games.
+    These positions are NOT stored: a uniform policy target would teach the
+    network to have no preference in the opening, which is where a small
+    board is decided. (Default 0: the noise and the temperature already
+    diversify the games.)
+    """
+    if temperature_moves is None:
+        temperature_moves = board_size + 1
     game = HexGame(board_size)
     mcts = AlphaZeroMCTS(network, num_simulations=num_simulations, device=device)
     game_history = []
 
     move_count = 0
     while not game.game_over:
+        legal_moves = game.get_legal_moves()
         if move_count < forced_plies:
-            # --- FORCED-MOVE OPENING ---
-            # Pick a random legal move to diversify training data
-            legal_moves = game.get_legal_moves()
-            move = random.choice(legal_moves)
+            # Random opening move, not used for training
+            game.make_move(random.choice(legal_moves))
+            move_count += 1
+            continue
 
-            # Use a dummy policy (uniform) for these forced moves
-            # to avoid confusing the network during training
-            move_probs = np.zeros(board_size * board_size)
-            for m in legal_moves:
-                move_probs[game.move_to_index(m)] = 1.0 / len(legal_moves)
+        move_probs, _ = mcts.search(game)
+        legal_indices = [game.move_to_index(m) for m in legal_moves]
+        probs = move_probs[legal_indices]
+        if move_count < temperature_moves:
+            # Temperature 1: sample in proportion to the visit counts
+            probs = probs / probs.sum()
+            move = legal_moves[np.random.choice(len(legal_moves), p=probs)]
         else:
-            # --- NORMAL ALPHAZERO SEARCH ---
-            move_probs, _ = mcts.search(game)
-
-            # Sampling with temperature 1.0 for more exploration in self-play
-            legal_moves = game.get_legal_moves()
-            legal_indices = [game.move_to_index(m) for m in legal_moves]
-            probs = move_probs[legal_indices]
-            probs /= probs.sum()
-            move_idx = np.random.choice(len(legal_moves), p=probs)
-            move = legal_moves[move_idx]
+            # Temperature 0: most visited move
+            move = legal_moves[int(np.argmax(probs))]
 
         # Standard AlphaZero data collection (with Red transpose)
         state = game.get_board_representation()
