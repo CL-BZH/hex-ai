@@ -21,3 +21,4 @@ __pycache__/
 
 # Output of Notebooks/strength_comparison.ipynb when run inside the repository
 Notebooks/strength_results/
+!Models/*.pth

@@ -366,7 +366,15 @@ On **5x5** the provided model (`Models/alphazero_5x5.bin`, trained with `alphaze
 | AlphaZero | Monte Carlo | 89% | 81-94% | 50/50 | 39/50 |
 | MCTS | Monte Carlo | 78% | 69-85% | 47/50 | 31/50 |
 
-A second, independent run of the notebook on Kaggle (new training of the network, new games) gave 58% (48-67%), 86% (78-91%) and 76% (67-83%) for the same three pairs.
+Two more independent runs of the notebook on Kaggle (each with a new training of the network and new games) gave:
+
+| Run | AlphaZero vs MCTS | AlphaZero vs Monte Carlo | MCTS vs Monte Carlo |
+|---|---|---|---|
+| 1 (table above) | 57% (Red 7/50) | 89% (Red 39/50) | 78% (Red 31/50) |
+| 2 | 58% (Red 8/50) | 86% (Red 36/50) | 76% (Red 27/50) |
+| 3 | 50% (Red 0/50) | 79% (Red 29/50) | 78% (Red 30/50) |
+
+Each training settles on its own opening (the network of run 1 plays the center, the one of run 3 prefers the cells next to it on the middle row) and AlphaZero never lost as Blue in these 300 games; against MCTS the difference depends on whether the network finds MCTS's mistakes as Red.
 
 On 5x5 the first player wins with correct play, so the *As Red* column is the telling one: it counts the games where an engine punished a losing mistake of its opponent. AlphaZero never lost as Blue, and as Red it beat MCTS 7 times while MCTS never beat it; both tree searches beat Monte Carlo as Red most of the time. AlphaZero is clearly stronger than Monte Carlo and stronger than MCTS, though the 47-66% interval shows that 100 games barely separate the two tree searches on a board this small.
 

@@ -214,7 +214,19 @@ value = neural_network.evaluate(state)  # Fast, strong!
 
 ### Strength Comparison (5×5 Hex, measured)
 
-Measured with [`Notebooks/strength_comparison.ipynb`](../Notebooks/strength_comparison.ipynb) on a Kaggle CPU session (2026-12-10): about 1 s per move for each engine (simulations per move calibrated: Pure MC 211 per candidate move, Naive MCTS 2655, AlphaZero 530), colors swapped at every game, 60 games per pair, 95% Wilson intervals. AlphaZero: 64 channels, 4 residual blocks, 40 training iterations.
+Measured with [`Notebooks/strength_comparison.ipynb`](../Notebooks/strength_comparison.ipynb) on a Kaggle CPU session (2026-12-10): about 1 s per move for each engine (simulations per move calibrated for each run), colors swapped at every game, 60 games per pair, 95% Wilson intervals. AlphaZero: 64 channels, 4 residual blocks, 40 training iterations of 30 self-play games.
+
+**With the current self-play** (second run; simulations per move: Pure MC 218 per candidate move, Naive MCTS 2856, AlphaZero 624; model in [`Models/python_alphazero_5x5.pth`](../Models/python_alphazero_5x5.pth)):
+
+| Engine | Opponent | Win rate | 95% interval | As Blue | As Red | s/move (engine) | s/move (opponent) |
+|---|---|---|---|---|---|---|---|
+| AlphaZero | Naive MCTS | 50% | 38-62% | 27/30 | 3/30 | 0.98 | 1.09 |
+| AlphaZero | Pure MC | 62% | 49-73% | 27/30 | 10/30 | 0.96 | 1.22 |
+| Naive MCTS | Pure MC | 53% | 41-65% | 20/30 | 12/30 | 1.10 | 1.25 |
+
+AlphaZero now wins nearly all its games as Blue (the first player, who wins on 5×5 with correct play) and is at least as strong as the two other engines, but 60 games do not separate it from Naive MCTS. Its network is still weak on its own: the policy of the empty board is no longer uniform (it is symmetric under the 180° rotation, which the network had to learn), but the value of the position after Blue takes the center is +0.15 for Red where it should be strongly negative. The strength comes mostly from the search (about 600 simulations per move); a longer training (more iterations, a bigger network with a GPU) should help. Pure MC used about 20% more time than its budget, which favours it.
+
+**With the earlier self-play** (first run; simulations per move: Pure MC 211, Naive MCTS 2655, AlphaZero 530):
 
 | Engine | Opponent | Win rate | 95% interval | As Blue | As Red | s/move (engine) | s/move (opponent) |
 |---|---|---|---|---|---|---|---|
@@ -238,7 +250,7 @@ The same training budget on **4×4** (30 iterations of 40 games, 100 simulations
 | Value after Blue's winning first move, Red to move (should be negative) | -0.44 | **-0.92** |
 | Blue wins in self-play (Blue wins with correct play) | 32-48% | **85-95%** |
 
-The 5×5 comparison above still has to be run again with the fixed self-play.
+With these fixes, the second 5×5 run above gives the AlphaZero 27 wins out of 30 as Blue against Naive MCTS, instead of 13.
 
 ### Time Complexity Analysis
 
