@@ -155,8 +155,8 @@ public:
         {
           std::cout << "Time budget of " << std::defaultfloat << cfg.hours
                     << " h reached: stopped " << "after " << it
-                    << " iterations (" << std::setprecision(0) << elapsed / 60
-                    << " min)" << std::endl;
+                    << " iterations (" << std::fixed << std::setprecision(0)
+                    << elapsed / 60 << " min)" << std::endl;
           break;
         }
       }

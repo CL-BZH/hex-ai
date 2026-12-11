@@ -322,7 +322,7 @@ make
 ./hex -s 5 -g 20 -q -a -t 1 -m "(AZ{model:Models/alphazero_5x5.bin,time_ms:30}, MCTS{time_ms:30})"
 ```
 Engine parameters: `model` (required), `simulations` (default 400), `time_ms` (overrides `simulations`), `c_puct` (default 1.5), `threads` (independent searches whose root visit counts are added), `device` (`native`, or with the LibTorch build `cpu`, `cuda`, `cuda:N`) and `batch` (leaves evaluated together by a search, default 1 with `native` and 8 with LibTorch).
-A model only plays on the board size it was trained for. Two models are provided in `Models/`: `alphazero_4x4.bin` and `alphazero_5x5.bin`.
+A model only plays on the board size it was trained for. Three models are provided in `Models/`: `alphazero_4x4.bin`, `alphazero_5x5.bin` and `alphazero_7x7.bin`.
 
 ### Files
 | File | Content |
@@ -389,6 +389,8 @@ On **4x4** the exact solver gives the perfect move, so the model can be checked 
 | AlphaZero search, 100 simulations | 96% |
 
 On **5x5** the provided model (`Models/alphazero_5x5.bin`, trained with `alphazero_train` and the settings shown in [Usage](#usage): 60 iterations, about 45 minutes on 2 cores of a Kaggle CPU session) won its evaluations against MCTS with a fixed budget of 1,000 iterations per move 9 or 10 times out of 10 from iteration 20 on.
+
+On **7x7** the provided model (`Models/alphazero_7x7.bin`, 64 channels, 4 residual blocks, 240,055 parameters) was trained on a Kaggle T4 GPU with the LibTorch build: 923 iterations of 100 self-play games at 400 simulations per move in the 4.5 h budget (about 17 s per iteration, 230 positions per GPU batch). It lost all its evaluations against MCTS (about 2,000 iterations per move) up to iteration 20, won 7/10 at iteration 30 and 9 or 10/10 from iteration 40 on.
 
 **Measured at equal time per move**: C++ engines, 5x5, 200 ms per move each, one thread each, colors swapped at every game, 100 games per pair (95% Wilson intervals):
 
