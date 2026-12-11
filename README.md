@@ -412,21 +412,33 @@ Each training settles on its own opening (the network of run 1 plays the center,
 
 On 5x5 the first player wins with correct play, so the *As Red* column is the telling one: it counts the games where an engine punished a losing mistake of its opponent. AlphaZero never lost as Blue, and as Red it beat MCTS 7 times while MCTS never beat it; both tree searches beat Monte Carlo as Red most of the time. AlphaZero is clearly stronger than Monte Carlo and stronger than MCTS, though the 47-66% interval shows that 100 games barely separate the two tree searches on a board this small.
 
+**On 7x7**, with the GPU-trained model playing on one CPU core like the other engines (the network is evaluated by the plain C++ build), 200 ms per move, 400 games per pair:
+
+| Engine | Opponent | Win rate | 95% interval | As Blue | As Red |
+|---|---|---|---|---|---|
+| AlphaZero | MCTS | 70% | 66-75% | 200/200 | 81/200 |
+| AlphaZero | Monte Carlo | 92% | 89-94% | 200/200 | 168/200 |
+| MCTS | Monte Carlo | 81% | 77-84% | 180/200 | 143/200 |
+
+![Win rates on 7x7](Docs/strength_comparison_7x7.png)
+
+AlphaZero won all its 400 games as Blue, and as Red it beat MCTS in 81 games out of 200 (MCTS never won as Red against it). On 5x5 it punished MCTS as Red only 7 times out of 50: on a larger board MCTS's playouts are less reliable, its losing mistakes as Blue more frequent, and the network finds them. MCTS itself is no longer sure to win as Blue against Monte Carlo (it lost 20 of these 200 games). With 400 games the intervals no longer overlap: AlphaZero > MCTS > Monte Carlo.
+
 ### Measuring the strength
 [`Notebooks/strength_comparison.ipynb`](Notebooks/strength_comparison.ipynb) trains the C++ and the Python AlphaZero and measures all the engines against each other at equal time per move (colors swapped at every game, results by color with 95% confidence intervals). It runs on Kaggle or Colab (with or without a GPU) and prints result tables ready to paste here. For boards larger than 5x5 (7x7 by default) it splits the work so that a GPU quota is spent on training only: a GPU session trains the C++ AlphaZero (`CPP_MODE = 'train'`), and a CPU session plays the games with the model committed in `Models/` (`CPP_MODE = 'games'`); the Python engines are off by default (`RUN_PYTHON`). The Python results, and why the Python AlphaZero of that run lost (two flaws of its self-play, fixed since), are in [`Alphazero-python/README.md`](Alphazero-python/README.md#strength-comparison-55-hex-measured).
 
 ### Limitations
-- Small networks trained on a CPU: boards larger than 5x5 need much more training (and probably bigger networks) before AlphaZero gets better than MCTS.
+- Boards larger than 5x5 need a GPU for the training (the 7x7 model took 4.5 h on a T4) and a bigger network; 9x9 has not been trained yet.
 - In self-play the first player wins almost every game (as it should on small boards), so the value head mostly sees won positions for Blue; on random 4x4 positions it predicts the winner correctly 77% of the time. Positions from a wider range of play (or the swap rule) would help.
 - The search tree is not reused from one move to the next.
-- The batched search changes the search a little (virtual losses steer the descents of a batch away from each other), so with `native` the default batch size is 1. The GPU path has only been tested here with LibTorch on the CPU (the same code, `--device cpu`); the CUDA link line follows the PyTorch wheels' layout.
+- The batched search changes the search a little (virtual losses steer the descents of a batch away from each other), so with `native` the default batch size is 1. The CUDA build has been used on Kaggle (PyTorch 2.11 with CUDA 13, Tesla T4) for the 7x7 model.
 
 ### History
 A first C++ attempt (December 2025, never committed) could not learn: its network had no backward pass and its training step was a placeholder, and its search mixed two sign conventions for the values. The code above is a rewrite. The Python/PyTorch prototype written before it is kept in [`Alphazero-python/`](Alphazero-python/) (its README describes that version).
 
 ----
 ## To Do
-- AlphaZero: train models for 7x7 and larger boards (on a GPU), reuse the search tree between moves
+- AlphaZero: train a 9x9 model (on a GPU), reuse the search tree between moves
 - Add the swap rule (to remove the first-player advantage)
 - Add opening book support
 - Implement transposition tables for graph isomorphism
