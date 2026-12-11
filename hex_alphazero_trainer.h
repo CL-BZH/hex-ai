@@ -65,7 +65,8 @@ struct TrainConfig
   double weight_decay{1e-4};
   uint threads{std::max(1u, std::thread::hardware_concurrency())};
   std::string device{"native"};  // native, cpu or cuda[:N] (see above)
-  uint search_batch{0};  // leaves per evaluation, 0: 1 native, 16 LibTorch
+  uint search_batch{0};          // leaves per evaluation, 0: 1 native, LibTorch
+                                 // min(16, simulations / 16)
   uint eval_every{5};
   uint eval_games{10};         // against MCTS, colors alternate
   uint eval_simulations{200};  // AlphaZero simulations per move in eval
@@ -105,8 +106,13 @@ public:
       server = std::make_unique<hextorch::BatchServer>(*torch_model);
     }
 #endif
-    search_batch =
-        cfg.search_batch ? cfg.search_batch : (cfg.device == "native" ? 1 : 16);
+    // Default batch: 1 natively; with LibTorch 16, but at most a sixteenth of
+    // the simulations, since the virtual losses of a batch spread the visits
+    // (with 50 simulations, batches of 16 leave nearly uniform visit counts)
+    search_batch = cfg.search_batch ? cfg.search_batch
+                   : cfg.device == "native"
+                       ? 1
+                       : std::clamp(cfg.simulations / 16, 1u, 16u);
   }
 
   void run()

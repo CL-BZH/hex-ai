@@ -59,7 +59,7 @@ static void usage(const char* prog)
          "wait for the GPU)\n"
       << "      --search-batch N   leaves evaluated together by each search "
          "(default:\n"
-      << "                         1 native, 16 LibTorch)\n"
+      << "                         1 native, min(16, sims / 16) LibTorch)\n"
       << "      --hours H          time budget: stops before an iteration "
          "that would end\n"
       << "                         after H hours (default: no limit)\n"

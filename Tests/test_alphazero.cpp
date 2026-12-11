@@ -3,6 +3,8 @@
 // network against the C++ one.
 //   make test
 #include <cstdio>
+#include <fstream>
+#include <string>
 #include <thread>
 
 #include "hex_alphazero.h"
@@ -32,8 +34,10 @@ using Net = hexnn::HexNet<double>;
 void test_gradients()
 {
   std::mt19937 gen(7);
-  for (auto cfg : {hexnn::NetConfig{3, 4, 1, 5}, hexnn::NetConfig{4, 5, 2, 6},
-                   hexnn::NetConfig{3, 3, 0, 4}})
+  // The last one with the ReLU heads of the HEXAZ001 models
+  for (auto cfg :
+       {hexnn::NetConfig{3, 4, 1, 5}, hexnn::NetConfig{4, 5, 2, 6},
+        hexnn::NetConfig{3, 3, 0, 4}, hexnn::NetConfig{4, 5, 2, 6, true}})
   {
     Net net(cfg);
     net.init(1);
@@ -341,8 +345,9 @@ std::vector<HexBoard> random_positions(uint n, uint count, std::mt19937& gen,
 void test_torch()
 {
   std::mt19937 gen(5);
-  for (auto cfg : {hexnn::NetConfig{5, 8, 2, 16}, hexnn::NetConfig{4, 6, 0, 5},
-                   hexnn::NetConfig{7, 16, 1, 32}})
+  for (auto cfg :
+       {hexnn::NetConfig{5, 8, 2, 16}, hexnn::NetConfig{4, 6, 0, 5},
+        hexnn::NetConfig{7, 16, 1, 32}, hexnn::NetConfig{5, 8, 2, 16, true}})
   {
     hexnn::HexNet<float> net(cfg);
     net.init(11);
@@ -464,9 +469,37 @@ void test_solver()
         "solver 4x4: the winning first moves are the short diagonal");
 }
 
+// Model files: both formats round trip, and the models of the repository
+// (saved before the linear heads) still load with their ReLU heads
+void test_model_files()
+{
+  for (bool head_relu : {false, true})
+  {
+    hexnn::HexNet<float> net(hexnn::NetConfig{4, 6, 1, 8, head_relu});
+    net.init(5);
+    const std::string file = "/tmp/hex_az_test_model.bin";
+    net.save(file);
+    auto back = hexnn::HexNet<float>::load(file);
+    std::remove(file.c_str());
+    CHECK(back.cfg.head_relu == head_relu && back.params == net.params,
+          head_relu ? "model file round trip (HEXAZ001, ReLU heads)"
+                    : "model file round trip (HEXAZ002, linear heads)");
+  }
+  for (const char* m : {"Models/alphazero_4x4.bin", "Models/alphazero_5x5.bin"})
+  {
+    std::ifstream f(m);
+    if (!f) continue;  // run from another folder
+    auto cfg = hexnn::HexNet<float>::read_config(m);
+    char msg[200];
+    snprintf(msg, sizeof(msg), "%s loads with ReLU heads", m);
+    CHECK(cfg.head_relu, msg);
+  }
+}
+
 int main()
 {
   test_gradients();
+  test_model_files();
   test_search();
   test_batching();
   test_solver();

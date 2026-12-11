@@ -173,14 +173,18 @@ struct HexTorchNetImpl : torch::nn::Module
     }
 
     // Policy head (features in cell-major order, as in the C++ network)
-    auto pf = torch::relu(torch::matmul(x, pol_w.t()) + pol_b).view({B, 2 * P});
+    auto pf = torch::matmul(x, pol_w.t()) + pol_b;
+    if (cfg.head_relu) pf = torch::relu(pf);
+    pf = pf.view({B, 2 * P});
     auto logits = torch::matmul(pf, pol_fc_w.t()) + pol_fc_b;
     auto legal = input.select(2, 2) > 0;
     logits = logits.masked_fill(legal.logical_not(), -1e9);
     auto log_policy = torch::log_softmax(logits, 1);
 
     // Value head
-    auto vf = torch::relu(torch::matmul(x, val_w.t()) + val_b).view({B, P});
+    auto vf = torch::matmul(x, val_w.t()) + val_b;
+    if (cfg.head_relu) vf = torch::relu(vf);
+    vf = vf.view({B, P});
     auto vh = torch::relu(torch::matmul(vf, val_fc1_w.t()) + val_fc1_b);
     auto value = torch::tanh(torch::matmul(vh, val_fc2_w) + val_fc2_b);
     return {log_policy, value};

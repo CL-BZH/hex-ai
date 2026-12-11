@@ -61,6 +61,13 @@ struct NetConfig
   int channels{32};
   int blocks{2};
   int value_hidden{64};
+  // ReLU after the 1x1 convolutions that start the two heads. Only for the
+  // models saved before December 2026 (file format HEXAZ001): with 2 (policy)
+  // and 1 (value) channels and no normalisation, these ReLUs can all die
+  // early in training, which leaves a constant value and a policy that no
+  // longer depends on the position. New models (HEXAZ002) have linear
+  // projections there.
+  bool head_relu{false};
 };
 
 template <typename T>
@@ -179,7 +186,7 @@ struct HexNet
     // Policy head
     conv1x1(trunk.data(), p + layout.pol_w, p + layout.pol_b, 2,
             ws.pol_f.data());
-    relu(ws.pol_f);
+    if (cfg.head_relu) relu(ws.pol_f);
     const T* fw = p + layout.pol_fc_w;
     const T* fb = p + layout.pol_fc_b;
     T max_logit = std::numeric_limits<T>::lowest();
@@ -209,7 +216,7 @@ struct HexNet
     // Value head
     conv1x1(trunk.data(), p + layout.val_w, p + layout.val_b, 1,
             ws.val_f.data());
-    relu(ws.val_f);
+    if (cfg.head_relu) relu(ws.val_f);
     const T* w1 = p + layout.val_fc1_w;
     const T* b1 = p + layout.val_fc1_b;
     for (int k = 0; k < H; ++k)
@@ -267,8 +274,9 @@ struct HexNet
         g_vf[j] += g_vh[k] * w[j];
       }
     }
-    for (int j = 0; j < P; ++j)
-      if (ws.val_f[j] <= 0) g_vf[j] = 0;
+    if (cfg.head_relu)
+      for (int j = 0; j < P; ++j)
+        if (ws.val_f[j] <= 0) g_vf[j] = 0;
     const std::vector<T>& trunk =
         cfg.blocks > 0 ? ws.blk_out[cfg.blocks - 1] : ws.h0;
     conv1x1_backward(trunk.data(), p + layout.val_w, 1, g_vf.data(),
@@ -290,8 +298,9 @@ struct HexNet
         g_pf[j] += gl * w[j];
       }
     }
-    for (int j = 0; j < 2 * P; ++j)
-      if (ws.pol_f[j] <= 0) g_pf[j] = 0;
+    if (cfg.head_relu)
+      for (int j = 0; j < 2 * P; ++j)
+        if (ws.pol_f[j] <= 0) g_pf[j] = 0;
     conv1x1_backward(trunk.data(), p + layout.pol_w, 2, g_pf.data(),
                      g + layout.pol_w, g + layout.pol_b, ws.g_trunk.data());
 
@@ -337,7 +346,7 @@ struct HexNet
   {
     std::ofstream f(filename, std::ios::binary);
     if (!f) throw std::runtime_error("Cannot write " + filename);
-    f.write(magic, sizeof(magic));
+    f.write(cfg.head_relu ? magic_v1 : magic, sizeof(magic));
     int32_t dims[4]{cfg.board_size, cfg.channels, cfg.blocks, cfg.value_hidden};
     f.write(reinterpret_cast<const char*>(dims), sizeof(dims));
     std::vector<float> data(params.begin(), params.end());
@@ -353,12 +362,13 @@ struct HexNet
     if (!f) throw std::runtime_error("Cannot read " + filename);
     char m[sizeof(magic)];
     f.read(m, sizeof(m));
-    if (!f || std::memcmp(m, magic, sizeof(magic)) != 0)
+    bool v1 = f && std::memcmp(m, magic_v1, sizeof(magic)) == 0;
+    if (!f || (!v1 && std::memcmp(m, magic, sizeof(magic)) != 0))
       throw std::runtime_error(filename + " is not a Hex AlphaZero model");
     int32_t dims[4];
     f.read(reinterpret_cast<char*>(dims), sizeof(dims));
     if (!f) throw std::runtime_error("Truncated model file " + filename);
-    return NetConfig{dims[0], dims[1], dims[2], dims[3]};
+    return NetConfig{dims[0], dims[1], dims[2], dims[3], v1};
   }
 
   static HexNet load(const std::string& filename)
@@ -381,7 +391,9 @@ struct HexNet
   std::vector<int> neighbors;
 
 private:
-  static constexpr char magic[8]{'H', 'E', 'X', 'A', 'Z', '0', '0', '1'};
+  // File formats: same layout, HEXAZ001 for the models with head_relu
+  static constexpr char magic[8]{'H', 'E', 'X', 'A', 'Z', '0', '0', '2'};
+  static constexpr char magic_v1[8]{'H', 'E', 'X', 'A', 'Z', '0', '0', '1'};
 
   bool is_legal(const Workspace& ws, int cell) const
   {
