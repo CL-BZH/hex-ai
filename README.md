@@ -370,7 +370,11 @@ make TORCH=1 test
 # Training: many threads (they mostly wait for the GPU), batches of 16 leaves per search
 # (--hours: stop before an iteration that would end after this time budget)
 ./alphazero_train -s 7 --device cuda -t 32 --search-batch 16 -i 200 --hours 2 \
-    --channels 64 --blocks 4 -o Models/my_7x7.bin
+    --channels 64 --blocks 4 -o Models/my_7x7.bin --checkpoint my_7x7.ckpt
+# Later (another session, another week): continue exactly where it stopped,
+# up to 400 iterations in total (same replay buffer, optimiser state, counter)
+./alphazero_train -s 7 --device cuda -t 32 -i 400 --hours 2 \
+    --continue my_7x7.ckpt -o Models/my_7x7.bin --checkpoint my_7x7.ckpt
 # Playing
 ./hex -s 7 -m "AZ{model:Models/my_7x7.bin,device:cuda,threads:4,time_ms:500}"
 ```

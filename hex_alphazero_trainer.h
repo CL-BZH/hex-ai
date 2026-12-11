@@ -33,7 +33,10 @@
  */
 
 #include <atomic>
+#include <cstdio>
+#include <cstring>
 #include <deque>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <memory>
@@ -75,7 +78,13 @@ struct TrainConfig
                     // after it (0: no limit)
   std::string output{"alphazero_model.bin"};
   std::string resume;  // model file to start from (empty: random network)
-  uint seed{0};        // 0: random
+  // Checkpoint (model, optimiser state, replay buffer, iteration number),
+  // written every 'checkpoint_every' iterations and when the training stops
+  // (empty: none), and checkpoint to continue from (empty: start)
+  std::string checkpoint;
+  uint checkpoint_every{10};
+  std::string continue_from;
+  uint seed{0};  // 0: random
 };
 
 struct Example
@@ -95,7 +104,10 @@ public:
         adam(net.num_params(), cfg.lr, cfg.weight_decay),
         seed_gen(cfg.seed ? cfg.seed : std::random_device{}())
   {
-    if (cfg.resume.empty()) net.init(seed_gen());
+    if (!cfg.continue_from.empty())
+      read_checkpoint(cfg.continue_from);
+    else if (cfg.resume.empty())
+      net.init(seed_gen());
     n = net.cfg.board_size;
     check_device(cfg.device);
 #ifdef HEX_USE_TORCH
@@ -103,6 +115,7 @@ public:
     {
       torch_model = std::make_unique<hextorch::TorchModel>(
           net, hextorch::parse_device(cfg.device), cfg.lr, cfg.weight_decay);
+      if (adam.t > 0) torch_model->set_adam_state(adam.m, adam.v, adam.t);
       server = std::make_unique<hextorch::BatchServer>(*torch_model);
     }
 #endif
@@ -122,8 +135,13 @@ public:
               << net.cfg.blocks << " residual blocks, " << net.num_params()
               << " parameters, " << cfg.threads << " threads, device "
               << device_name() << ", search batch " << search_batch << "\n";
+    if (first_iteration > 1)
+      std::cout << "Continuing from " << cfg.continue_from << ": "
+                << first_iteration - 1 << " iterations done, buffer "
+                << buffer.size() << " examples\n";
     const auto start = std::chrono::steady_clock::now();
-    for (uint it = 1; it <= cfg.iterations; ++it)
+    uint last = first_iteration - 1;  // last iteration done
+    for (uint it = first_iteration; it <= cfg.iterations; ++it)
     {
       batch_statistics();  // start counting the self-play evaluations now
       auto t0 = std::chrono::steady_clock::now();
@@ -145,13 +163,18 @@ public:
 
       if (cfg.eval_every && (it % cfg.eval_every == 0 || it == cfg.iterations))
         evaluate();
+      last = it;
+      if (!cfg.checkpoint.empty() && cfg.checkpoint_every &&
+          it % cfg.checkpoint_every == 0 && it < cfg.iterations)
+        write_checkpoint(cfg.checkpoint, it);
 
       // Time budget: stop if one more iteration (as long as the average one
       // so far) would end after it
       if (cfg.hours > 0 && it < cfg.iterations)
       {
         double elapsed = secs(start, std::chrono::steady_clock::now());
-        if (elapsed + elapsed / it > cfg.hours * 3600)
+        uint done = it - first_iteration + 1;  // in this run
+        if (elapsed + elapsed / done > cfg.hours * 3600)
         {
           std::cout << "Time budget of " << std::defaultfloat << cfg.hours
                     << " h reached: stopped " << "after " << it
@@ -161,7 +184,64 @@ public:
         }
       }
     }
+    net.save(cfg.output);
     std::cout << "Model saved to " << cfg.output << std::endl;
+    if (!cfg.checkpoint.empty())
+    {
+      write_checkpoint(cfg.checkpoint, last);
+      std::cout << "Checkpoint (iteration " << last << ") saved to "
+                << cfg.checkpoint << std::endl;
+    }
+  }
+
+  /*
+   * Checkpoint file: "HEXCKPT1", the last iteration done, the model (as in a
+   * model file), the Adam state (step count, first and second moments in the
+   * order of the parameters: the same for the C++ and the LibTorch
+   * optimisers, so a checkpoint can continue on any device), and the replay
+   * buffer (planes as bytes, they are 0 or 1). Written to a temporary file
+   * first, so that an interrupted write never leaves a broken checkpoint.
+   */
+  void write_checkpoint(const std::string& filename, uint iteration)
+  {
+    std::vector<double> m = adam.m, v = adam.v;
+    int64_t t = adam.t;
+#ifdef HEX_USE_TORCH
+    if (torch_model) torch_model->get_adam_state(m, v, t);
+#endif
+    const std::string tmp = filename + ".tmp";
+    {
+      std::ofstream f(tmp, std::ios::binary);
+      if (!f) throw std::runtime_error("Cannot write " + tmp);
+      f.write(checkpoint_magic, sizeof(checkpoint_magic));
+      put(f, static_cast<uint32_t>(iteration));
+      net.write(f);
+      put(f, t);
+      put(f, static_cast<uint64_t>(m.size()));
+      f.write(reinterpret_cast<const char*>(m.data()),
+              m.size() * sizeof(double));
+      f.write(reinterpret_cast<const char*>(v.data()),
+              v.size() * sizeof(double));
+      const size_t P = n * n, S = P * hexnn::input_planes;
+      put(f, static_cast<uint64_t>(buffer.size()));
+      std::vector<uint8_t> bytes(S);
+      for (const Example& e : buffer)
+      {
+        for (size_t k = 0; k < S; ++k) bytes[k] = e.planes[k] > 0.5f;
+        f.write(reinterpret_cast<const char*>(bytes.data()), S);
+        f.write(reinterpret_cast<const char*>(e.pi.data()), P * sizeof(float));
+        put(f, e.z);
+      }
+      if (!f) throw std::runtime_error("Error while writing " + tmp);
+    }
+    if (std::rename(tmp.c_str(), filename.c_str()) != 0)
+      throw std::runtime_error("Cannot rename " + tmp + " to " + filename);
+  }
+
+  // Iteration the training starts at (after a checkpoint: the next one)
+  uint start_iteration() const
+  {
+    return first_iteration;
   }
 
   // Play 'cfg.eval_games' games against the MCTS engine (colors alternate)
@@ -230,6 +310,61 @@ private:
   std::deque<Example> buffer;
   std::mutex buffer_mutex;
   uint search_batch;
+  uint first_iteration{1};
+  static constexpr char checkpoint_magic[8]{'H', 'E', 'X', 'C',
+                                            'K', 'P', 'T', '1'};
+
+  template <typename T>
+  static void put(std::ostream& f, const T& x)
+  {
+    f.write(reinterpret_cast<const char*>(&x), sizeof(T));
+  }
+  template <typename T>
+  static T get(std::istream& f)
+  {
+    T x{};
+    f.read(reinterpret_cast<char*>(&x), sizeof(T));
+    return x;
+  }
+
+  // Restores what write_checkpoint() wrote (the network replaces 'net')
+  void read_checkpoint(const std::string& filename)
+  {
+    std::ifstream f(filename, std::ios::binary);
+    if (!f) throw std::runtime_error("Cannot read " + filename);
+    char m[sizeof(checkpoint_magic)];
+    f.read(m, sizeof(m));
+    if (!f || std::memcmp(m, checkpoint_magic, sizeof(m)) != 0)
+      throw std::runtime_error(filename + " is not a training checkpoint");
+    first_iteration = get<uint32_t>(f) + 1;
+    net = hexnn::HexNet<float>::read(f, filename);
+    adam = hexnn::Adam<float>(net.num_params(), cfg.lr, cfg.weight_decay);
+    adam.t = get<int64_t>(f);
+    if (get<uint64_t>(f) != net.num_params())
+      throw std::runtime_error(filename + ": optimiser state does not match");
+    f.read(reinterpret_cast<char*>(adam.m.data()),
+           adam.m.size() * sizeof(double));
+    f.read(reinterpret_cast<char*>(adam.v.data()),
+           adam.v.size() * sizeof(double));
+    const size_t n2 = net.cfg.board_size * net.cfg.board_size;
+    const size_t S = n2 * hexnn::input_planes;
+    uint64_t count = get<uint64_t>(f);
+    std::vector<uint8_t> bytes(S);
+    buffer.clear();
+    for (uint64_t k = 0; k < count && f; ++k)
+    {
+      Example e;
+      f.read(reinterpret_cast<char*>(bytes.data()), S);
+      e.planes.assign(bytes.begin(), bytes.end());
+      e.pi.resize(n2);
+      f.read(reinterpret_cast<char*>(e.pi.data()), n2 * sizeof(float));
+      e.z = get<float>(f);
+      buffer.push_back(std::move(e));
+    }
+    if (!f) throw std::runtime_error("Truncated checkpoint " + filename);
+    // Keep the newest examples if the buffer is now smaller
+    while (buffer.size() > cfg.buffer_size) buffer.pop_front();
+  }
 #ifdef HEX_USE_TORCH
   std::unique_ptr<hextorch::TorchModel> torch_model;
   std::unique_ptr<hextorch::BatchServer> server;

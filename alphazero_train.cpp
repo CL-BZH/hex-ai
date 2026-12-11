@@ -77,7 +77,20 @@ static void usage(const char* prog)
       << "  -o, --output FILE      model file, saved after every iteration "
          "(default "
       << d.output << ")\n"
-      << "  -r, --resume FILE      continue training from a model file\n";
+      << "  -r, --resume FILE      start from the weights of a model file "
+         "(new replay\n"
+      << "                         buffer and optimiser state)\n"
+      << "      --checkpoint FILE  checkpoint (model, optimiser state, replay "
+         "buffer,\n"
+      << "                         iteration number), written every "
+      << d.checkpoint_every << " iterations\n"
+      << "                         and when the training stops\n"
+      << "      --checkpoint-every N\n"
+      << "      --continue FILE    continue exactly where a checkpoint "
+         "stopped: -i is\n"
+      << "                         then the total number of iterations; "
+         "the network\n"
+      << "                         options are ignored\n";
 }
 
 int main(int argc, char* argv[])
@@ -145,9 +158,17 @@ int main(int argc, char* argv[])
         cfg.output = value();
       else if (a == "-r" || a == "--resume")
         cfg.resume = value();
+      else if (a == "--checkpoint")
+        cfg.checkpoint = value();
+      else if (a == "--checkpoint-every")
+        cfg.checkpoint_every = num();
+      else if (a == "--continue")
+        cfg.continue_from = value();
       else
         throw std::runtime_error("unknown option " + a + " (see --help)");
     }
+    if (!cfg.resume.empty() && !cfg.continue_from.empty())
+      throw std::runtime_error("--resume and --continue exclude each other");
     if (cfg.net.board_size < 3 || cfg.net.board_size > 19)
       throw std::runtime_error("board size must be between 3 and 19");
 

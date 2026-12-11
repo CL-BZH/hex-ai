@@ -281,6 +281,61 @@ public:
     return g;
   }
 
+  /*
+   * AdamW state (first and second moments, step count) in the order of the
+   * C++ network's parameters, as hexnn::Adam keeps it (the same update), for
+   * the training checkpoints
+   */
+  void get_adam_state(std::vector<double>& m, std::vector<double>& v,
+                      int64_t& t)
+  {
+    std::lock_guard<std::mutex> lock(mutex);
+    m.clear();
+    v.clear();
+    t = 0;
+    auto& state = optimizer->state();
+    for (const auto& p : module->ordered_parameters())
+    {
+      auto it = state.find(p.unsafeGetTensorImpl());
+      if (it == state.end())  // no step yet
+      {
+        m.insert(m.end(), p.numel(), 0.0);
+        v.insert(v.end(), p.numel(), 0.0);
+        continue;
+      }
+      auto& s = static_cast<torch::optim::AdamWParamState&>(*it->second);
+      t = s.step();
+      auto a = s.exp_avg().to(torch::kCPU, torch::kDouble).contiguous();
+      auto b = s.exp_avg_sq().to(torch::kCPU, torch::kDouble).contiguous();
+      m.insert(m.end(), a.data_ptr<double>(), a.data_ptr<double>() + a.numel());
+      v.insert(v.end(), b.data_ptr<double>(), b.data_ptr<double>() + b.numel());
+    }
+  }
+
+  void set_adam_state(const std::vector<double>& m,
+                      const std::vector<double>& v, int64_t t)
+  {
+    std::lock_guard<std::mutex> lock(mutex);
+    auto& state = optimizer->state();
+    size_t off = 0;
+    for (const auto& p : module->ordered_parameters())
+    {
+      auto opts = torch::TensorOptions().dtype(torch::kDouble);
+      auto a =
+          torch::from_blob(const_cast<double*>(m.data() + off), p.sizes(), opts)
+              .to(p.options());
+      auto b =
+          torch::from_blob(const_cast<double*>(v.data() + off), p.sizes(), opts)
+              .to(p.options());
+      auto s = std::make_unique<torch::optim::AdamWParamState>();
+      s->step(t);
+      s->exp_avg(a);
+      s->exp_avg_sq(b);
+      state[p.unsafeGetTensorImpl()] = std::move(s);
+      off += p.numel();
+    }
+  }
+
   // The current parameters as a C++ network (to save it or to play on CPU)
   hexnn::HexNet<float> to_hexnet() const
   {

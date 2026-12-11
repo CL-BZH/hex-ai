@@ -8,6 +8,7 @@
 #include <thread>
 
 #include "hex_alphazero.h"
+#include "hex_alphazero_trainer.h"
 #include "hex_neural_network.h"
 #include "hex_solver.h"
 #ifdef HEX_USE_TORCH
@@ -496,10 +497,59 @@ void test_model_files()
   }
 }
 
+// Training checkpoints: continuing a checkpoint without any new iteration
+// writes the same checkpoint and model again (model, optimiser state, replay
+// buffer); continuing with more iterations starts after the saved one
+std::string file_bytes(const std::string& name)
+{
+  std::ifstream f(name, std::ios::binary);
+  return std::string(std::istreambuf_iterator<char>(f), {});
+}
+
+void test_checkpoints()
+{
+  TrainConfig cfg;
+  cfg.net = hexnn::NetConfig{3, 4, 1, 8};
+  cfg.games = 4;
+  cfg.simulations = 10;
+  cfg.steps = 3;
+  cfg.batch = 8;
+  cfg.iterations = 2;
+  cfg.eval_every = 0;
+  cfg.threads = 1;
+  cfg.seed = 3;
+  cfg.output = "/tmp/hex_az_test_ck.bin";
+  cfg.checkpoint = "/tmp/hex_az_test_ck1";
+  std::streambuf* old = std::cout.rdbuf(nullptr);  // silence the trainer
+  {
+    Trainer t(cfg);
+    t.run();
+  }
+  TrainConfig again = cfg;
+  again.continue_from = cfg.checkpoint;
+  again.checkpoint = "/tmp/hex_az_test_ck2";
+  again.output = "/tmp/hex_az_test_ck2.bin";
+  uint start = 0;
+  {
+    Trainer t(again);
+    start = t.start_iteration();
+    t.run();
+  }
+  std::cout.rdbuf(old);
+  bool same = file_bytes(cfg.checkpoint) == file_bytes(again.checkpoint) &&
+              file_bytes(cfg.output) == file_bytes(again.output) &&
+              !file_bytes(cfg.checkpoint).empty();
+  for (auto f : {cfg.checkpoint, again.checkpoint, cfg.output, again.output})
+    std::remove(f.c_str());
+  CHECK(start == 3 && same,
+        "checkpoint: continued at iteration 3, same checkpoint and model");
+}
+
 int main()
 {
   test_gradients();
   test_model_files();
+  test_checkpoints();
   test_search();
   test_batching();
   test_solver();

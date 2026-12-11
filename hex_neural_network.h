@@ -38,6 +38,8 @@
 #include <cstdint>
 #include <cstring>
 #include <fstream>
+#include <istream>
+#include <ostream>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -346,20 +348,30 @@ struct HexNet
   {
     std::ofstream f(filename, std::ios::binary);
     if (!f) throw std::runtime_error("Cannot write " + filename);
+    write(f);
+    if (!f) throw std::runtime_error("Error while writing " + filename);
+  }
+
+  // The model file's content, also embedded in the training checkpoints
+  void write(std::ostream& f) const
+  {
     f.write(cfg.head_relu ? magic_v1 : magic, sizeof(magic));
     int32_t dims[4]{cfg.board_size, cfg.channels, cfg.blocks, cfg.value_hidden};
     f.write(reinterpret_cast<const char*>(dims), sizeof(dims));
     std::vector<float> data(params.begin(), params.end());
     f.write(reinterpret_cast<const char*>(data.data()),
             data.size() * sizeof(float));
-    if (!f) throw std::runtime_error("Error while writing " + filename);
   }
 
-  // Read the configuration stored in a model file
   static NetConfig read_config(const std::string& filename)
   {
     std::ifstream f(filename, std::ios::binary);
     if (!f) throw std::runtime_error("Cannot read " + filename);
+    return read_config(f, filename);
+  }
+
+  static NetConfig read_config(std::istream& f, const std::string& filename)
+  {
     char m[sizeof(magic)];
     f.read(m, sizeof(m));
     bool v1 = f && std::memcmp(m, magic_v1, sizeof(magic)) == 0;
@@ -373,9 +385,15 @@ struct HexNet
 
   static HexNet load(const std::string& filename)
   {
-    HexNet net(read_config(filename));
     std::ifstream f(filename, std::ios::binary);
-    f.seekg(sizeof(magic) + 4 * sizeof(int32_t));
+    if (!f) throw std::runtime_error("Cannot read " + filename);
+    return read(f, filename);
+  }
+
+  // Reads what write() wrote ('filename' only for the error messages)
+  static HexNet read(std::istream& f, const std::string& filename)
+  {
+    HexNet net(read_config(f, filename));
     std::vector<float> data(net.params.size());
     f.read(reinterpret_cast<char*>(data.data()), data.size() * sizeof(float));
     if (!f) throw std::runtime_error("Truncated model file " + filename);
