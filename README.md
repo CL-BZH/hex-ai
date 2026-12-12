@@ -322,7 +322,7 @@ make
 ./hex -s 5 -g 20 -q -a -t 1 -m "(AZ{model:Models/alphazero_5x5.bin,time_ms:30}, MCTS{time_ms:30})"
 ```
 Engine parameters: `model` (required), `simulations` (default 400), `time_ms` (overrides `simulations`), `c_puct` (default 1.5), `threads` (independent searches whose root visit counts are added), `device` (`native`, or with the LibTorch build `cpu`, `cuda`, `cuda:N`) and `batch` (leaves evaluated together by a search, default 1 with `native` and 8 with LibTorch).
-A model only plays on the board size it was trained for. Three models are provided in `Models/`: `alphazero_4x4.bin`, `alphazero_5x5.bin` and `alphazero_7x7.bin`.
+A model only plays on the board size it was trained for. Four models are provided in `Models/`: `alphazero_4x4.bin`, `alphazero_5x5.bin`, `alphazero_7x7.bin` and `alphazero_9x9.bin`.
 
 ### Files
 | File | Content |
@@ -396,6 +396,8 @@ On **5x5** the provided model (`Models/alphazero_5x5.bin`, trained with `alphaze
 
 On **7x7** the provided model (`Models/alphazero_7x7.bin`, 64 channels, 4 residual blocks, 240,055 parameters) was trained on a Kaggle T4 GPU with the LibTorch build: 923 iterations of 100 self-play games at 400 simulations per move in the 4.5 h budget (about 17 s per iteration, 230 positions per GPU batch). It lost all its evaluations against MCTS (about 2,000 iterations per move) up to iteration 20, won 7/10 at iteration 30 and 9 or 10/10 from iteration 40 on.
 
+On **9x9** the provided model (`Models/alphazero_9x9.bin`, 64 channels, 6 residual blocks, 365,399 parameters) was trained the same way in two Kaggle sessions, the second one continuing the first from its checkpoint: 513 iterations of 100 self-play games at 400 simulations per move in about 8 h (1.1 h + 7 h; about 50 s per iteration, 215 positions per GPU batch, a replay buffer of 150,000 positions). It lost its first evaluations against MCTS (about 3,200 iterations per move), won 4/10 at iteration 50, and 8 to 10/10 from iteration 70 on.
+
 **Measured at equal time per move**: C++ engines, 5x5, 200 ms per move each, one thread each, colors swapped at every game, 100 games per pair (95% Wilson intervals):
 
 | Engine | Opponent | Win rate | 95% interval | As Blue | As Red |
@@ -432,7 +434,7 @@ AlphaZero won all its 400 games as Blue, and as Red it beat MCTS in 81 games out
 [`Notebooks/strength_comparison.ipynb`](Notebooks/strength_comparison.ipynb) trains the C++ and the Python AlphaZero and measures all the engines against each other at equal time per move (colors swapped at every game, results by color with 95% confidence intervals). It runs on Kaggle or Colab (with or without a GPU) and prints result tables ready to paste here. For boards larger than 5x5 (7x7 by default) it splits the work so that a GPU quota is spent on training only: a GPU session trains the C++ AlphaZero (`CPP_MODE = 'train'`), and a CPU session plays the games with the model committed in `Models/` (`CPP_MODE = 'games'`); the Python engines are off by default (`RUN_PYTHON`). The Python results, and why the Python AlphaZero of that run lost (two flaws of its self-play, fixed since), are in [`Alphazero-python/README.md`](Alphazero-python/README.md#strength-comparison-55-hex-measured).
 
 ### Limitations
-- Boards larger than 5x5 need a GPU for the training (the 7x7 model took 4.5 h on a T4) and a bigger network; 9x9 has not been trained yet.
+- Boards larger than 5x5 need a GPU for the training (the 7x7 model took 4.5 h on a T4, the 9x9 one 8 h) and a bigger network.
 - In self-play the first player wins almost every game (as it should on small boards), so the value head mostly sees won positions for Blue; on random 4x4 positions it predicts the winner correctly 77% of the time. Positions from a wider range of play (or the swap rule) would help.
 - The search tree is not reused from one move to the next.
 - The batched search changes the search a little (virtual losses steer the descents of a batch away from each other), so with `native` the default batch size is 1. The CUDA build has been used on Kaggle (PyTorch 2.11 with CUDA 13, Tesla T4) for the 7x7 model.
@@ -442,7 +444,7 @@ A first C++ attempt (December 2025, never committed) could not learn: its networ
 
 ----
 ## To Do
-- AlphaZero: train a 9x9 model (on a GPU), reuse the search tree between moves
+- AlphaZero: measure the 9x9 model at equal time, train it longer (from its checkpoint), reuse the search tree between moves
 - Add the swap rule (to remove the first-player advantage)
 - Add opening book support
 - Implement transposition tables for graph isomorphism
