@@ -430,6 +430,18 @@ On 5x5 the first player wins with correct play, so the *As Red* column is the te
 
 AlphaZero won all its 400 games as Blue, and as Red it beat MCTS in 81 games out of 200 (MCTS never won as Red against it). On 5x5 it punished MCTS as Red only 7 times out of 50: on a larger board MCTS's playouts are less reliable, its losing mistakes as Blue more frequent, and the network finds them. MCTS itself is no longer sure to win as Blue against Monte Carlo (it lost 20 of these 200 games). With 400 games the intervals no longer overlap: AlphaZero > MCTS > Monte Carlo.
 
+**On 9x9**, same conditions (200 ms per move on one CPU core, 400 games per pair):
+
+| Engine | Opponent | Win rate | 95% interval | As Blue | As Red |
+|---|---|---|---|---|---|
+| AlphaZero | MCTS | 98% | 96-99% | 199/200 | 192/200 |
+| AlphaZero | Monte Carlo | 100% | 99-100% | 200/200 | 200/200 |
+| MCTS | Monte Carlo | 100% | 99-100% | 200/200 | 199/200 |
+
+![Win rates on 9x9](Docs/strength_comparison_9x9.png)
+
+On 9x9 the colors hardly matter any more: the gap between the engines is far larger than the first player's advantage, which only shows when both sides play nearly perfectly (as on 5x5). AlphaZero won 192 of its 200 games as Red against MCTS. With 81 cells, 200 ms gives MCTS too few playouts per move to evaluate the positions well, while the network's priors and values still guide AlphaZero's 200 ms of search. At these win rates the comparison has reached its limit: separating the engines further would need stronger opponents or longer games. AlphaZero used 8 to 10% more time per move than its 200 ms (216-219 ms): its search checks the clock between batches of leaves, and on 9x9 one batch can end after the deadline.
+
 ### Measuring the strength
 [`Notebooks/strength_comparison.ipynb`](Notebooks/strength_comparison.ipynb) trains the C++ and the Python AlphaZero and measures all the engines against each other at equal time per move (colors swapped at every game, results by color with 95% confidence intervals). It runs on Kaggle or Colab (with or without a GPU) and prints result tables ready to paste here. For boards larger than 5x5 (7x7 by default) it splits the work so that a GPU quota is spent on training only: a GPU session trains the C++ AlphaZero (`CPP_MODE = 'train'`), and a CPU session plays the games with the model committed in `Models/` (`CPP_MODE = 'games'`); the Python engines are off by default (`RUN_PYTHON`). The Python results, and why the Python AlphaZero of that run lost (two flaws of its self-play, fixed since), are in [`Alphazero-python/README.md`](Alphazero-python/README.md#strength-comparison-55-hex-measured).
 
