@@ -6,6 +6,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstring>
+#include <vector>
 
 #include "graph.h"
 #include "hex_board.h"
@@ -175,11 +176,21 @@ struct HexMachineEngine
 
   // What the engine estimated for its last move (for a user interface): its
   // chance of winning in [0, 1] (negative if it gives none) and the number of
-  // simulations, playouts or runs it used (0 if none)
+  // simulations, playouts or runs it used (0 if none).
+  // Per cell (index row * board_size + column), the search's statistics, so
+  // that several independent searches can be added up (the web version runs
+  // one per core): the visits (MCTS, AlphaZero) or runs (MC) given to that
+  // move and its score, the expected number of wins (MCTS, AlphaZero) or the
+  // summed path quality (MC, with the opponent's in cell_opponent: the
+  // winning estimate is score / (score + opponent)). Empty when the engine did
+  // not search (an immediately winning move, Dummy).
   struct MoveInfo
   {
     double win_chance{-1.0};
     unsigned long simulations{0};
+    std::vector<double> cell_visits{};
+    std::vector<double> cell_score{};
+    std::vector<double> cell_opponent{};
   };
   MoveInfo last_move_info() const
   {

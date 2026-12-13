@@ -2,7 +2,7 @@
  * The Hex game and its engines for the web page (Web/index.html).
  *
  * Compiled to WebAssembly (WASI, without threads: see Web/build.sh) and run
- * in a Web Worker (Web/worker.js), which calls the functions below. They
+ * in a Web Worker (Web/worker.mjs), which calls the functions below. They
  * keep one game: the board, the moves played and whose turn it is. Rows and
  * columns start at 0; a move is coded as row * n + column.
  *
@@ -125,10 +125,12 @@ HEX_EXPORT(hex_play) int hex_play(int row, int col)
   return play(static_cast<uint>(row), static_cast<uint>(col)) ? 1 : 0;
 }
 
-// The engine chooses and plays the move of the player to move, thinking for
-// about time_ms milliseconds (Dummy: no thinking). Returns the move
-// (row * n + column), or -1 (game over, or no model for AlphaZero)
-HEX_EXPORT(hex_engine_move) int hex_engine_move(int engine, int time_ms)
+// The engine chooses the move of the player to move, thinking for about
+// time_ms milliseconds (Dummy: no thinking), without playing it. Returns the
+// move (row * n + column), or -1 (game over, or no model for AlphaZero).
+// The page runs this search in several workers at once, adds up their
+// statistics (hex_info_cells()) and plays the best move with hex_play()
+HEX_EXPORT(hex_engine_search) int hex_engine_search(int engine, int time_ms)
 {
   if (game.winner >= 0) return -1;
   auto e = make_engine(engine, static_cast<uint>(time_ms > 0 ? time_ms : 1));
@@ -142,8 +144,18 @@ HEX_EXPORT(hex_engine_move) int hex_engine_move(int engine, int time_ms)
     if (row < game.n && col < game.n && is_free(row, col)) break;
   }
   game.info = e->last_move_info();
-  if (!play(row, col)) return -1;
+  if (row >= game.n || col >= game.n || !is_free(row, col)) return -1;
   return static_cast<int>(row * game.n + col);
+}
+
+// The same, and plays the move: returns it, or -1
+HEX_EXPORT(hex_engine_move) int hex_engine_move(int engine, int time_ms)
+{
+  const int move = hex_engine_search(engine, time_ms);
+  if (move < 0) return -1;
+  const uint n = game.n;
+  return play(static_cast<uint>(move) / n, static_cast<uint>(move) % n) ? move
+                                                                        : -1;
 }
 
 // For the last engine move: its estimated chance of winning in [0, 1]
@@ -155,6 +167,27 @@ HEX_EXPORT(hex_info_win_chance) double hex_info_win_chance()
 HEX_EXPORT(hex_info_simulations) double hex_info_simulations()
 {
   return static_cast<double>(game.info.simulations);
+}
+
+// The last search's statistics per cell, 3 * n * n numbers: the visits
+// (or runs), then the scores, then the opponent's scores (MC only, else 0);
+// see HexMachineEngine::MoveInfo. A null pointer if the engine did not
+// search (an immediately winning move, Dummy)
+HEX_EXPORT(hex_info_cells) const double* hex_info_cells()
+{
+  static std::vector<double> cells;
+  const auto& info = game.info;
+  const size_t nn = static_cast<size_t>(game.n) * game.n;
+  if (info.cell_visits.size() != nn) return nullptr;
+  cells.assign(3 * nn, 0.0);
+  for (size_t i = 0; i < nn; ++i)
+  {
+    cells[i] = info.cell_visits[i];
+    cells[nn + i] = info.cell_score[i];
+    if (info.cell_opponent.size() == nn)
+      cells[2 * nn + i] = info.cell_opponent[i];
+  }
+  return cells.data();
 }
 
 // Undo the last 'count' moves (by replaying the others); returns the number

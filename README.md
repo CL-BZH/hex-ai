@@ -211,7 +211,9 @@ The engines also run in a web page, compiled to WebAssembly: <https://cl-bzh.git
 
 ![web_page](./Images/web_page.png "The web page: a human (Blue) against AlphaZero (Red) on 7x7")
 
-In the browser the engines run on a single thread, so they search less than `./hex` with several threads: in one second, about 80 000 MCTS simulations and 13 000 MC playouts on an empty 9x9 board, and for AlphaZero about 3 000 simulations on 5x5, 200 on 7x7 and 75 on 9x9 (one network evaluation per simulation).
+The page searches on several cores (the *Cores* setting, by default all of them up to 8): each core runs its own copy of the engines (a Web Worker with its own WebAssembly instance and its own copy of the game), all of them search the same position independently, and their statistics are added up move by move: the visits and expected wins for MCTS and AlphaZero, which then play the most visited move, and the path qualities for MC, which plays the move with the best estimate. This is how the C++ AlphaZero engine combines its threads (independent searches added at the root; the C++ MCTS shares one tree between its threads instead), so the number of simulations grows with the number of cores. WebAssembly threads sharing one tree would need the page to be served with cross-origin isolation headers, which GitHub Pages does not send.
+
+On one core the engines search less than `./hex` with several threads. Per core and per second, on an empty 9x9 board: about 60 000 to 80 000 MCTS simulations, 10 000 to 13 000 MC playouts and 60 to 75 AlphaZero simulations (one network evaluation each); about 3 000 AlphaZero simulations on 5x5 and 200 on 7x7. With 2 cores, the page ran 140 000 MCTS simulations, 24 000 MC playouts and 105 AlphaZero simulations in one second on 9x9.
 
 To build and test it locally (needs [Zig](https://ziglang.org)'s C++ compiler, `pip install ziglang`, and Node):
 ```bash
@@ -219,10 +221,10 @@ make web-test                       # builds Web/site/ and runs the tests
 python3 -m http.server -d Web/site  # then open http://localhost:8000
 ```
 The files are in `Web/`:
-- `hex_web.cpp`: the functions the page calls (new game, play, engine move, undo, board, model loading).
+- `hex_web.cpp`: the functions the page calls (new game, play, engine search and its statistics per cell, undo, board, model loading).
 - `build.sh`: compiles it with the engines to `hex.wasm` (WASI, no threads: `HEX_SINGLE_THREAD`, no files: `HEX_NO_FILES`) and copies the page and the models into `Web/site/`.
 - `hex_engine.mjs`: loads `hex.wasm` with the few system functions it needs (clock, random numbers, console output).
-- `worker.mjs`: runs the engines in a Web Worker, so that the page stays responsive while an engine thinks.
+- `worker.mjs`: runs the engines in a Web Worker (one per core), so that the page stays responsive while an engine thinks.
 - `index.html`, `style.css`, `app.mjs`: the page, the board (SVG) and the game.
 - `test_web.cpp` (native) and `test_wasm.mjs` (Node, on `hex.wasm`): games between all the engines, checking the rules, the winning path and undo.
 

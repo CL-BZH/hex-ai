@@ -54,6 +54,9 @@
         <option value="5000">5 s</option>
       </select>
     </label>
+    <label title="The engines search on several cores at once">Cores
+      <select id="cores"></select>
+    </label>
     <div class="buttons">
       <button id="new">New game</button>
       <button id="undo">Undo</button>
@@ -70,8 +73,8 @@
 
 <footer>
   <p>The engines of <a href="https://github.com/CL-BZH/hex-ai">CL-BZH/hex-ai</a>
-    (C++), compiled to WebAssembly and running in your browser, on one
-    thread. <b>MC</b>: Monte Carlo playouts. <b>MCTS</b>: Monte Carlo tree
+    (C++), compiled to WebAssembly and running in your browser, on as many cores as
+    you choose. <b>MC</b>: Monte Carlo playouts. <b>MCTS</b>: Monte Carlo tree
     search. <b>AlphaZero</b>: tree search guided by a trained network (boards
     4, 5, 7 and 9). <b>Dummy</b>: random moves.</p>
 </footer>

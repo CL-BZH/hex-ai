@@ -206,8 +206,18 @@ struct HexMachineMCTS : HexMachineEngine
 
     board_row = best_child->board_row;
     board_column = best_child->board_column;
+    last_info = MoveInfo{};
     last_info.win_chance = root->win_rate();
     last_info.simulations = root->visits.load();
+    last_info.cell_visits.assign(board_size * board_size, 0.0);
+    last_info.cell_score.assign(board_size * board_size, 0.0);
+    for (const auto& child : root->children)
+    {
+      // Children's wins are counted for the machine (the player who moved)
+      const uint cell{child->board_row * board_size + child->board_column};
+      last_info.cell_visits[cell] = child->visits.load();
+      last_info.cell_score[cell] = child->wins.load();
+    }
 
     auto stop{std::chrono::high_resolution_clock::now()};
 

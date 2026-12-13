@@ -67,6 +67,10 @@ struct HexMachineMcIA : HexMachineEngine
   {
     uint runs{get_number_runs(board)};
     unsigned long playouts{0};  // in total, for last_move_info()
+    last_info = MoveInfo{};
+    last_info.cell_visits.assign(board_size * board_size, 0.0);
+    last_info.cell_score.assign(board_size * board_size, 0.0);
+    last_info.cell_opponent.assign(board_size * board_size, 0.0);
 
     // Store all possible positions with their probability of winning
     std::priority_queue<Position> best_positions;
@@ -186,6 +190,10 @@ struct HexMachineMcIA : HexMachineEngine
                      player_avg_quality, opponent_avg_quality};
 
         best_positions.push(pos);
+        const uint cell{current_board_row * board_size + current_board_column};
+        last_info.cell_visits[cell] = total_runs;
+        last_info.cell_score[cell] = player_avg_quality * total_runs;
+        last_info.cell_opponent[cell] = opponent_avg_quality * total_runs;
 
         //  Select next position (i.e. go to next column)
         ++current_board_column;

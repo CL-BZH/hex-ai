@@ -9,29 +9,109 @@ const W = Math.sqrt(3) * R;        // hexagon width
 
 const $ = (id) => document.getElementById(id);
 const ui = {
-  size: $("size"), time: $("time"),
+  size: $("size"), time: $("time"), cores: $("cores"),
   players: [$("player0"), $("player1")],
   newGame: $("new"), undo: $("undo"), pause: $("pause"),
   board: $("board"), status: $("status"), info: $("info"),
 };
 
-// ---- Worker requests --------------------------------------------------------
+// ---- Workers ----------------------------------------------------------------
+// One worker per core, each with its own copy of the game: they all play the
+// same moves, and for an engine move they all search the same position
+// independently; their statistics are then added up (as the C++ engines do
+// with their threads), which multiplies the number of simulations.
 
-const worker = new Worker("worker.mjs", { type: "module" });
+const MAX_CORES = Math.max(1, Math.min(16, navigator.hardwareConcurrency || 1));
+let pool = [];
 let nextId = 0;
-const pending = new Map();
-worker.onmessage = ({ data }) => {
-  const { resolve, reject } = pending.get(data.id);
-  pending.delete(data.id);
-  data.error ? reject(new Error(data.error)) : resolve(data.state);
-};
-worker.onerror = (e) => showError(e.message || "the engine could not start");
-function request(type, args = {}) {
-  return new Promise((resolve, reject) => {
-    const id = nextId++;
-    pending.set(id, { resolve, reject });
-    worker.postMessage({ id, type, ...args });
-  });
+
+function makeWorker() {
+  const worker = new Worker("worker.mjs", { type: "module" });
+  const pending = new Map();
+  worker.onmessage = ({ data }) => {
+    const { resolve, reject } = pending.get(data.id);
+    pending.delete(data.id);
+    data.error ? reject(new Error(data.error)) : resolve(data.state);
+  };
+  worker.onerror = (e) => showError(e.message || "the engine could not start");
+  return {
+    request(type, args = {}) {
+      return new Promise((resolve, reject) => {
+        const id = nextId++;
+        pending.set(id, { resolve, reject });
+        worker.postMessage({ id, type, ...args });
+      });
+    },
+    terminate: () => worker.terminate(),
+  };
+}
+
+// The same request to every worker; the answer of the first one
+async function broadcast(type, args) {
+  const answers = await Promise.all(pool.map((w) => w.request(type, args)));
+  return answers[0];
+}
+
+// Workers for 'cores' cores, all with the current game
+async function resizePool(cores) {
+  while (pool.length > cores) pool.pop().terminate();
+  const added = [];
+  while (pool.length < cores) {
+    const w = makeWorker();
+    pool.push(w);
+    added.push(w);
+  }
+  if (game && added.length) {
+    for (const w of added) {
+      await w.request("new", { n: game.n });
+      for (const m of game.moves) await w.request("play", m);
+    }
+  }
+}
+
+// Adds up the workers' searches and chooses the move: the most visited
+// (MCTS, AlphaZero) or the best estimate (MC). A worker that did not search
+// (an immediately winning move, Dummy) gives the move.
+function mergeSearches(results, engine, n) {
+  const direct = results.find((r) => r.move && !r.info.cells);
+  if (direct) return { move: direct.move, info: { ...direct.info } };
+  const nn = n * n;
+  const visits = new Array(nn).fill(0);
+  const score = new Array(nn).fill(0);
+  const opponent = new Array(nn).fill(0);
+  let simulations = 0;
+  for (const r of results) {
+    if (!r.info.cells) continue;
+    simulations += r.info.simulations;
+    for (let i = 0; i < nn; ++i) {
+      visits[i] += r.info.cells.visits[i];
+      score[i] += r.info.cells.score[i];
+      opponent[i] += r.info.cells.opponent[i];
+    }
+  }
+  let best = -1, winChance = -1;
+  if (engine === "MC") {
+    // Estimate: the player's path quality against the opponent's
+    let bestP = -1;
+    for (let i = 0; i < nn; ++i) {
+      const total = score[i] + opponent[i];
+      if (visits[i] > 0 && total > 0 && score[i] / total > bestP) {
+        bestP = score[i] / total;
+        best = i;
+      }
+    }
+    winChance = bestP;
+  } else {
+    for (let i = 0; i < nn; ++i)
+      if (visits[i] > 0 && (best < 0 || visits[i] > visits[best])) best = i;
+    const total = visits.reduce((a, b) => a + b, 0);
+    winChance = total > 0 ? score.reduce((a, b) => a + b, 0) / total : -1;
+  }
+  if (best < 0) return { move: results[0].move, info: { ...results[0].info } };
+  return {
+    move: { row: Math.floor(best / n), col: best % n },
+    info: { winChance, simulations, cells: { visits, score, opponent } },
+  };
 }
 
 // ---- State ------------------------------------------------------------------
@@ -164,6 +244,7 @@ function showStatus() {
   }
   ui.info.textContent = lastInfo ?? "";
   ui.undo.disabled = thinking || game.moves.length === 0;
+  ui.cores.disabled = thinking;
   ui.pause.hidden = !enginesOnly();
   ui.pause.textContent = paused ? "Resume" : "Pause";
   ui.pause.disabled = game.winner >= 0;
@@ -179,7 +260,8 @@ function engineInfo(color, who, s) {
     if (simulations > 0)
       text += ` (${Math.round(simulations).toLocaleString("en")} ` +
               `${who === "MC" ? "playouts" : "simulations"}` +
-              ` in ${(ms / 1000).toFixed(1)} s)`;
+              ` in ${(ms / 1000).toFixed(1)} s` +
+              (s.info.cores > 1 ? ` on ${s.info.cores} cores)` : ")");
     else
       text += " (a winning move)";
   }
@@ -209,7 +291,8 @@ async function newGame() {
   const azMissing = [0, 1].filter(
       (c) => playerOf(c) === "AlphaZero" && !MODEL_SIZES.includes(n));
   try {
-    const s = await request("new", { n });
+    await resizePool(Number(ui.cores.value));
+    const s = await broadcast("new", { n });
     if (gen !== generation) return;
     game = s;
     render();
@@ -239,14 +322,25 @@ async function step() {
   // Engines against each other: a short pause between moves to follow them
   if (enginesOnly()) await new Promise((ok) => setTimeout(ok, 250));
   try {
-    const s = await request("engine", {
+    // Dummy does not search: one worker is enough
+    const workers = who === "Dummy" ? pool.slice(0, 1) : pool;
+    const t0 = performance.now();
+    const results = await Promise.all(workers.map((w) => w.request("search", {
       engine: who,
       timeMs: Number(ui.time.value),
-    });
+    })));
     if (gen !== generation) return;
+    const { move, info } = mergeSearches(results, who, game.n);
+    if (!move) throw new Error(`${who} found no move`);
+    const s = await broadcast("play", move);
+    if (gen !== generation) return;
+    if (!s.played) throw new Error(`${who} chose an occupied cell`);
     thinking = false;
     game = s;
-    if (s.move) lastInfo = engineInfo(color, who, s);
+    lastInfo = engineInfo(color, who, {
+      move,
+      info: { ...info, ms: performance.now() - t0, cores: workers.length },
+    });
     render();
     step();
   } catch (err) {
@@ -257,7 +351,7 @@ async function step() {
 async function humanPlay(row, col) {
   if (!humanTurn() || thinking) return;
   const gen = generation;
-  const s = await request("play", { row, col });
+  const s = await broadcast("play", { row, col });
   if (gen !== generation || !s.played) return;
   game = s;
   render();
@@ -276,13 +370,25 @@ async function undo() {
     while (count < len && !isHuman((len - count) % 2)) ++count;
   }
   const gen = generation;
-  const s = await request("undo", { count });
+  const s = await broadcast("undo", { count });
   if (gen !== generation) return;
   game = s;
   lastInfo = null;
   render();
   step();
 }
+
+// Cores: 1 to all of them (default: all, up to 8)
+for (let c = 1; c <= MAX_CORES; ++c) {
+  const option = new Option(String(c), String(c));
+  option.selected = c === Math.min(8, MAX_CORES);
+  ui.cores.add(option);
+}
+ui.cores.addEventListener("change", async () => {
+  if (thinking) return;
+  await resizePool(Number(ui.cores.value));
+  render();
+});
 
 ui.newGame.addEventListener("click", newGame);
 ui.size.addEventListener("change", newGame);

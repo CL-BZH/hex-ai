@@ -51,6 +51,14 @@ async function handle(msg) {
         info: { ...hex.lastInfo(), ms: performance.now() - t0 },
       });
     }
+    // Search only (several workers search at once, see app.mjs)
+    case "search": {
+      const engine = ENGINES[msg.engine];
+      if (engine === undefined) throw new Error(`Unknown engine ${msg.engine}`);
+      if (engine === 3 && !(await ensureModel(hex.size())))
+        throw new Error(`No AlphaZero model for ${hex.size()}x${hex.size()}`);
+      return hex.search(engine, msg.timeMs);
+    }
     case "undo":
       hex.undo(msg.count);
       return state();

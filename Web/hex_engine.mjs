@@ -95,6 +95,26 @@ export async function loadHexEngine(wasmBytes, log = console.log)
       const n = e.hex_size();
       return { row: Math.floor(m / n), col: m % n };
     },
+    // The engine's choice without playing it, with its search's statistics
+    // per cell (null if it did not search): { move, info }
+    search(engine, timeMs) {
+      const m = e.hex_engine_search(engine, timeMs);
+      const n = e.hex_size(), nn = n * n;
+      const ptr = e.hex_info_cells();
+      let cells = null;
+      if (ptr) {
+        const all = new Float64Array(memory.buffer, ptr, 3 * nn);
+        cells = {
+          visits: Array.from(all.subarray(0, nn)),
+          score: Array.from(all.subarray(nn, 2 * nn)),
+          opponent: Array.from(all.subarray(2 * nn)),
+        };
+      }
+      return {
+        move: m < 0 ? null : { row: Math.floor(m / n), col: m % n },
+        info: { ...this.lastInfo(), cells },
+      };
+    },
     lastInfo: () => ({
       winChance: e.hex_info_win_chance(),
       simulations: e.hex_info_simulations(),

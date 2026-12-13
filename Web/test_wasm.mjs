@@ -100,6 +100,30 @@ for (const n of [5, 7, 9]) {
   const info = hex.lastInfo();
   check(info.winChance >= 0 && info.winChance <= 1, "AlphaZero estimate");
 }
+// Search without playing, with statistics per cell for every searching
+// engine (the page adds them up over its workers)
+for (const [engine, name] of [[1, "MC"], [2, "MCTS"], [3, "AlphaZero"]]) {
+  hex.newGame(5);
+  hex.play(2, 2);
+  const { move, info } = hex.search(engine, 100);
+  check(move !== null && hex.moves().length === 1, `${name}: search only`);
+  const c = info.cells;
+  check(c !== null && c.visits.length === 25, `${name}: cell statistics`);
+  if (!c) continue;
+  check(c.visits[2 * 5 + 2] === 0, `${name}: no visits on an occupied cell`);
+  const best = c.visits.indexOf(Math.max(...c.visits));
+  if (name !== "MC")
+    check(best === move.row * 5 + move.col, `${name}: move = most visited`);
+  const total = c.visits.reduce((a, b) => a + b, 0);
+  check(total > 0, `${name}: visits`);
+  check(c.score.every((v, i) => v >= 0 && (name === "MC" || v <= c.visits[i] + 1e-9)),
+        `${name}: scores`);
+}
+hex.newGame(3);
+hex.play(0, 0); hex.play(1, 0); hex.play(0, 1); hex.play(2, 0);
+const forced = hex.search(2, 100);  // Blue wins at (0, 2)
+check(forced.move && forced.move.row === 0 && forced.move.col === 2 &&
+      forced.info.cells === null, "MCTS: immediately winning move, no search");
 check(hex.loadModel(new TextEncoder().encode("not a model")) === 0,
       "invalid model refused");
 

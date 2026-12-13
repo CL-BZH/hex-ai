@@ -99,6 +99,7 @@ struct HexMachineAlphaZero : HexMachineEngine
 
     const uint n = board_size;
     std::vector<float> counts(n * n, 0.0f);
+    std::vector<double> values(n * n, 0.0);  // summed child values
     double value_sum = 0;
     uint visits = 0;
     hex_mt::mutex mtx;
@@ -116,6 +117,7 @@ struct HexMachineAlphaZero : HexMachineEngine
       {
         value_sum += child->value_sum;
         visits += child->visits;
+        values[child->move] += child->value_sum;
       }
     };
 
@@ -130,8 +132,18 @@ struct HexMachineAlphaZero : HexMachineEngine
     board_row = move[0];
     board_column = move[1];
     // Children store values from the root player's point of view
+    last_info = MoveInfo{};
     last_info.win_chance = visits ? 0.5 * (value_sum / visits + 1.0) : -1.0;
     last_info.simulations = visits;
+    last_info.cell_visits.assign(n * n, 0.0);
+    last_info.cell_score.assign(n * n, 0.0);
+    for (uint i = 0; i < n * n; ++i)
+    {
+      // Values in [-1, 1] to expected wins: (value + visits) / 2
+      auto m = az::to_board_move(n, i, machine_player_id);
+      last_info.cell_visits[m[0] * n + m[1]] = counts[i];
+      last_info.cell_score[m[0] * n + m[1]] = 0.5 * (values[i] + counts[i]);
+    }
 
     auto stop{std::chrono::high_resolution_clock::now()};
     if (!quiet_mode)
