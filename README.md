@@ -76,50 +76,75 @@ Blue Player won! (the b's show the winning path)
 The code for the **User Interface** is in `hex_ui.h`.
 
 ## To Play
-> See examples of settings in `main.cpp`.  
+Everything is set on the command line (see [Command Line Options](#command-line-options) below, or `./hex -h`); without options, `./hex` starts a game between two human players on a 7x7 board.
 
-Call `./hex` once compilation is done.  
-You will be invited to enter the size of the board, the number of human players and your color if you want to play against the machine.  
+The players are given in the order of the colors, Blue (who starts) first: `-m ENGINE` is a human playing Blue against the engine, `-m "(ENGINE, HUMAN)"` a human playing Red, and `-r` draws the colors at random. A move is entered as its row and column, e.g. `2 3` then <enter>.
 
-Below is an example:
+Below is an example, a human playing Blue against the provided 5x5 AlphaZero model (2 threads, 300 ms per move); the human's move `2 2` is typed after the prompt:
 ```text
-./hex
+./hex -s 5 -t 2 -m "AZ{model:Models/alphazero_5x5.bin,time_ms:300}"
 
 *** Hex Game Configuration ***
-Board size: 7x7
-Human players: 0
-AI threads: 8
+Board size: 5x5
+Blue Player: Human
+Red Player:  AlphaZero (threads: 2)
 Quiet mode: no
 ******************************
 
-Blue machine (Monte Carlo Tree Search) starts first!
-Blue MCTS: Running 3302 iterations in 8 threads
-Duration : 48 s 498123 us
-Blue MCTS: Selected move (2,5) - Win rate: 59% (77 visits)
-   0   1   2   3   4   5   6
- 0 . - . - . - . - . - . - . 0
-    \ / \ / \ / \ / \ / \ / \
-   1 . - . - . - . - . - . - . 1
-      \ / \ / \ / \ / \ / \ / \
-     2 . - . - . - . - . - B - . 2
-        \ / \ / \ / \ / \ / \ / \
-       3 . - . - . - . - . - . - . 3
-          \ / \ / \ / \ / \ / \ / \
-         4 . - . - . - . - . - . - . 4
-            \ / \ / \ / \ / \ / \ / \
-           5 . - . - . - . - . - . - . 5
-              \ / \ / \ / \ / \ / \ / \
-             6 . - . - . - . - . - . - . 6
-                0   1   2   3   4   5   6
+You play Blue. You start.
+To win you must create a path between West and East.
+Your opponent must build a path between North and South.
 
+   0   1   2   3   4
+ 0 . - . - . - . - . 0
+    \ / \ / \ / \ / \
+   1 . - . - . - . - . 1
+      \ / \ / \ / \ / \
+     2 . - . - . - . - . 2
+        \ / \ / \ / \ / \
+       3 . - . - . - . - . 3
+          \ / \ / \ / \ / \
+         4 . - . - . - . - . 4
+            0   1   2   3   4
+Blue player selects a position (Example for row 0 column 1 enter: 0 1 <enter> ):
+2 2
+   0   1   2   3   4
+ 0 . - . - . - . - . 0
+    \ / \ / \ / \ / \
+   1 . - . - . - . - . 1
+      \ / \ / \ / \ / \
+     2 . - . - B - . - . 2
+        \ / \ / \ / \ / \
+       3 . - . - . - . - . 3
+          \ / \ / \ / \ / \
+         4 . - . - . - . - . 4
+            0   1   2   3   4
+Red AlphaZero: 2854 simulations in 2 thread(s), move (3,0), estimated chance of winning 0%
+Duration : 0 s 301016 us
+   0   1   2   3   4
+ 0 . - . - . - . - . 0
+    \ / \ / \ / \ / \
+   1 . - . - . - . - . 1
+      \ / \ / \ / \ / \
+     2 . - . - B - . - . 2
+        \ / \ / \ / \ / \
+       3 R - . - . - . - . 3
+          \ / \ / \ / \ / \
+         4 . - . - . - . - . 4
+            0   1   2   3   4
+...
 ```
+Blue wins 5x5 by taking the center, and the network knows it: after `2 2` it gives Red a 0% chance of winning.
 
 ### Command Line Options
 The program supports several command-line options for automated testing and benchmarking:
 
 ```bash
-# Human vs Dummy AI
+# Human (Blue) vs Dummy AI
 ./hex -m DUMMY
+
+# Dummy AI (Blue) vs human (Red)
+./hex -m "(DUMMY, HUMAN)"
 
 # Dummy vs Brute Force
 ./hex -m "(DUMMY, BRUTE_FORCE)"

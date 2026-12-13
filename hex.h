@@ -45,9 +45,10 @@ struct Hex
     if (nb_machine_players != 0)
     {
       // At least one machine plays
-      if ((nb_machine_players == 1) && (one_machine_engine_ptr == nullptr))
+      if ((nb_machine_players == 1) && (one_machine_engine_ptr == nullptr) &&
+          (other_machine_engine_ptr == nullptr))
         throw std::runtime_error{
-            "You must provide an engine for"
+            "You must provide an engine for "
             "the machine to play"};
       if ((nb_machine_players == 2) && ((one_machine_engine_ptr == nullptr) ||
                                         (other_machine_engine_ptr == nullptr)))
@@ -57,9 +58,13 @@ struct Hex
 
       if (nb_machine_players == 1)
       {
-        // Note: the human player will be asked to select its color and
-        // then the machine's color will be changed accordingly
-        machine_players.push_back({blue_player, one_machine_engine_ptr});
+        // The engines are given in the order of the colors (Blue first):
+        // the machine plays the color of the engine that is given, the
+        // human the other one
+        if (one_machine_engine_ptr != nullptr)
+          machine_players.push_back({blue_player, one_machine_engine_ptr});
+        else
+          machine_players.push_back({red_player, other_machine_engine_ptr});
       }
       else
       {
@@ -207,62 +212,27 @@ private:
     }
   }
 
-  // When there is 1 or 2 human players, 1 of them has to choose its color.
-  // The other player (either human or machine) will be given the other color.
-  void color_selection()
+  // A human plays against the machine: say which color he/she plays
+  void announce_human_color()
   {
-    uint player;
-    uint opponent;
     std::stringstream ss;
-
-    // Invite one of the player to select its color
-    ss << "Select your color (Blue starts)" << std::endl;
-    ss << PlayersColors::color(blue_player) << " enter " << blue_player << ", ";
-    ss << PlayersColors::color(red_player) << " enter " << red_player << "\n";
-
-    std::cout << ss.str();
-    // empty ss for reuse
-    ss.str(std::string());
-
-    while (true)
-    {
-      std::cin >> player;
-      if ((player == blue_player) || (player == red_player)) break;
-      std::cout << "Please enter " << blue_player << " or " << red_player
-                << std::endl;
-    }
-
-    if (player == blue_player)
-    {
-      opponent = red_player;
-      // p1 selected Blue => p1 starts
-      ss << "You selected the color Blue. You start.\n"
+    if (machine_players[0].color == red_player)
+      ss << "You play Blue. You start.\n"
          << "To win you must create a path between West and East.\n"
          << "Your opponent must build a path between North and South.\n\n";
-    }
     else
-    {
-      opponent = blue_player;
-      ss << "You selected the color Red. Your opponent will start.\n"
+      ss << "You play Red. Your opponent starts.\n"
          << "To win you must create a path between North and South.\n"
          << "Your opponent must build a path between West and East.\n\n";
-    }
-    ss << "Press <enter> to start playing";
     std::cout << ss.str();
-
-    std::cin.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
-    std::cin.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
-
-    // If there is 1 machine player update the color of the machine player
-    if (nb_machine_players == 1) machine_players[0].color = opponent;
   }
 
   // Start the game
   void start(bool quiet_mode)
   {
-    // If there is 1 human player against the machine, ask him/her to select its
-    // color (the opponent, i.e. the machine will be given the other color).
-    if (nb_human_players == 1) color_selection();
+    // If there is 1 human player against the machine, tell him/her which
+    // color to play (chosen on the command line)
+    if ((nb_human_players == 1) && !quiet_mode) announce_human_color();
 
     if (!quiet_mode)
     {
