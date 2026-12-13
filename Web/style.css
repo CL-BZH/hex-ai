@@ -120,14 +120,6 @@ footer {
 footer a { color: var(--blue); }
 
 /* Analysis view */
-.controls label.check {
-  flex-direction: row;
-  align-items: center;
-  gap: 6px;
-  font-size: 0.95rem;
-  color: var(--ink);
-  padding-bottom: 6px;
-}
 .shade { pointer-events: none; stroke: none; }
 .shade.blue { fill: var(--blue); }
 .shade.red { fill: var(--red); }

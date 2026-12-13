@@ -138,6 +138,20 @@ if (existsSync(`${modelDir}/alphazero_7x7.bin`)) {
   check(v[m] === max && sc[m] / v[m] === bestMean,
         "AlphaZero, lost: most visited move with the best value");
 }
+// The network's view: priors of the player to move on the free cells only,
+// summing to 1, and a chance of winning
+if (existsSync(`${modelDir}/alphazero_7x7.bin`)) {
+  hex.newGame(7);
+  hex.play(3, 3);
+  const view = hex.networkView();  // Red to move (model loaded above)
+  check(view !== null && view.prior.length === 49, "network view");
+  const sum = view.prior.reduce((a, b) => a + b, 0);
+  check(Math.abs(sum - 1) < 1e-6, "network priors sum to 1");
+  check(view.prior[3 * 7 + 3] === 0, "no prior on an occupied cell");
+  check(view.winChance >= 0 && view.winChance <= 1, "network estimate");
+  hex.newGame(6);
+  check(hex.networkView() === null, "no network view without a model");
+}
 hex.newGame(3);
 hex.play(0, 0); hex.play(1, 0); hex.play(0, 1); hex.play(2, 0);
 const forced = hex.search(2, 100);  // Blue wins at (0, 2)

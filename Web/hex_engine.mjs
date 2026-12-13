@@ -115,6 +115,15 @@ export async function loadHexEngine(wasmBytes, log = console.log)
         info: { ...this.lastInfo(), cells },
       };
     },
+    // The AlphaZero network's priors for the player to move (per cell, row *
+    // n + column) and its chance of winning, or null (no model, game over)
+    networkView() {
+      const ptr = e.hex_network_view();
+      if (!ptr) return null;
+      const nn = e.hex_size() ** 2;
+      const all = new Float64Array(memory.buffer, ptr, nn + 1);
+      return { prior: Array.from(all.subarray(0, nn)), winChance: all[nn] };
+    },
     lastInfo: () => ({
       winChance: e.hex_info_win_chance(),
       simulations: e.hex_info_simulations(),

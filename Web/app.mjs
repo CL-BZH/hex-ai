@@ -18,7 +18,8 @@ const ui = {
   tooltip: $("tooltip"),
 };
 
-import { searchCells, searchCaption, drawEstimates, fillTable, showTooltip,
+import { searchCells, searchCaption, networkCells, networkCaption,
+         drawEstimates, fillTable, showTooltip,
          hideTooltip } from "./analysis.mjs";
 
 // ---- Workers ----------------------------------------------------------------
@@ -186,11 +187,7 @@ function drawBoard() {
 
   const playable = humanTurn() && !thinking;
   const last = game.moves.at(-1);
-  // Analysis: the last engine search, while its move is the last one played
-  const showSearch = ui.analysis.checked && lastSearch &&
-                     lastSearch.moveCount === game.moves.length;
-  const shading = showSearch ? searchCells(lastSearch) : new Map();
-  const shadeColor = showSearch && lastSearch.color === 0 ? "blue" : "red";
+  const { shading, shadeColor, played: playedMove } = currentShading();
   const cells = el("g", {}, svg);
   for (let r = 0; r < n; ++r)
     for (let c = 0; c < n; ++c) {
@@ -211,8 +208,8 @@ function drawBoard() {
       }
       if (shade || (playable && v === 0)) {
         const where = `row ${r}, column ${c}`;
-        const played = showSearch && lastSearch.move.row === r &&
-                       lastSearch.move.col === c;
+        const played = playedMove && playedMove.row === r &&
+                       playedMove.col === c;
         hex.addEventListener("pointermove", (event) => {
           if (shade)
             showTooltip(ui.tooltip, event, shade.detail,
@@ -317,22 +314,70 @@ function showError(message) {
   ui.status.textContent = "Error: " + message;
 }
 
+// The analysis mode: "off", "search" (the last engine search) or "network"
+// (the AlphaZero network's priors for the player to move)
+const analysisMode = () => ui.analysis.value;
+
+// The network's view of the current position, fetched from the first worker
+// once per position (key: generation and number of moves)
+let network = { key: null, view: null };
+const positionKey = () => `${generation}:${game.moves.length}`;
+
+function requestNetworkView() {
+  if (analysisMode() !== "network" || thinking || game.winner >= 0 ||
+      !MODEL_SIZES.includes(game.n) || network.key === positionKey())
+    return;
+  const key = positionKey();
+  network = { key, view: null };
+  pool[0].request("network").then((view) => {
+    if (network.key !== key) return;
+    network.view = view;
+    render();
+  }).catch(() => {});
+}
+
+// What the board's shading shows now
+function currentShading() {
+  const none = { shading: new Map(), shadeColor: "", played: null,
+                 caption: "" };
+  const mode = analysisMode();
+  if (mode === "search") {
+    if (lastSearch && lastSearch.moveCount === game.moves.length)
+      return { shading: searchCells(lastSearch),
+               shadeColor: lastSearch.color === 0 ? "blue" : "red",
+               played: lastSearch.move, caption: searchCaption(lastSearch) };
+    return { ...none,
+             caption: estimates.length
+                 ? "The shading shows an engine's search right after its move."
+                 : "Let an engine play to see its search and its estimates." };
+  }
+  if (mode === "network") {
+    if (game.winner >= 0) return { ...none, caption: "The game is over." };
+    if (!MODEL_SIZES.includes(game.n))
+      return { ...none,
+               caption: `No AlphaZero network for ${game.n}x${game.n} ` +
+                        `(boards ${MODEL_SIZES.join(", ")} only).` };
+    if (network.key === positionKey() && network.view)
+      return { shading: networkCells(network.view, game.n),
+               shadeColor: game.toMove === 0 ? "blue" : "red", played: null,
+               caption: networkCaption(network.view, game.toMove) };
+    return { ...none, caption: thinking ? "" : "Asking the network..." };
+  }
+  return none;
+}
+
 function showAnalysis() {
-  const on = ui.analysis.checked;
-  ui.analysisPanel.hidden = !on;
-  if (!on) return;
-  const shown = lastSearch && lastSearch.moveCount === game.moves.length;
-  ui.caption.textContent = shown
-      ? searchCaption(lastSearch)
-      : estimates.length
-          ? "The shading shows an engine's search right after its move."
-          : "Let an engine play to see its search and its estimates.";
+  const mode = analysisMode();
+  ui.analysisPanel.hidden = mode === "off";
+  if (mode === "off") return;
+  ui.caption.textContent = currentShading().caption;
   drawEstimates(ui.chart, ui.tooltip, estimates, game.moves.length);
   fillTable(ui.table, estimates);
 }
 
 function render() {
   hideTooltip(ui.tooltip);
+  requestNetworkView();
   drawBoard();
   showStatus();
   showAnalysis();
@@ -457,12 +502,14 @@ ui.cores.addEventListener("change", async () => {
 });
 
 ui.analysis.addEventListener("change", () => {
-  try { localStorage.setItem("hex-analysis", ui.analysis.checked ? "1" : ""); }
+  try { localStorage.setItem("hex-analysis", ui.analysis.value); }
   catch { /* no storage: the setting is not remembered */ }
   if (game) render();
 });
-try { ui.analysis.checked = localStorage.getItem("hex-analysis") === "1"; }
-catch { /* no storage */ }
+try {
+  const saved = localStorage.getItem("hex-analysis");
+  if (["off", "search", "network"].includes(saved)) ui.analysis.value = saved;
+} catch { /* no storage */ }
 
 ui.newGame.addEventListener("click", newGame);
 ui.size.addEventListener("change", newGame);

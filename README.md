@@ -211,9 +211,10 @@ The engines also run in a web page, compiled to WebAssembly: <https://cl-bzh.git
 
 ![web_page](./Images/web_page.png "The web page: a human (Blue) against AlphaZero (Red) on 7x7")
 
-With **Analysis** checked, the page shows what the engines think:
-- On the board, right after an engine's move, the shading shows its search: for MCTS and AlphaZero the share of the simulations given to each move (they play the most visited one), for MC its estimated chance of winning with each move (every move gets about the same number of playouts, and MC plays the best estimate). The five most important cells are labelled, and the tooltip gives every cell's numbers.
-- Below the board, a chart follows Blue's chance of winning as each engine estimates it after its moves, one line per engine (with a table of the same numbers). The two lines can disagree for a long time: in the game below, AlphaZero (Red) saw its win at move 6, while MCTS (Blue) realized it only gradually, over the next ten moves.
+The **Analysis** setting shows what the engines think:
+- *Engine's search*: on the board, right after an engine's move, the shading shows its search: for MCTS and AlphaZero the share of the simulations given to each move (they play the most visited one), for MC its estimated chance of winning with each move (every move gets about the same number of playouts, and MC plays the best estimate). The five most important cells are labelled, and the tooltip gives every cell's numbers.
+- *AlphaZero network* (boards 4, 5, 7 and 9): the shading shows the network's prior for the player to move, in any game (also between humans): where it would play before any search, which is where AlphaZero's search starts looking, with the network's estimate of that player's chance of winning. It changes after every move, so it also works as a hint for a human player.
+- In both modes, below the board, a chart follows Blue's chance of winning as each engine estimates it after its moves, one line per engine (with a table of the same numbers). The two lines can disagree for a long time: in the game below, AlphaZero (Red) saw its win at move 6, while MCTS (Blue) realized it only gradually, over the next ten moves.
 
 ![web_analysis](./Images/web_analysis.png "Analysis: MCTS (Blue) against AlphaZero (Red) on 7x7")
 
@@ -227,12 +228,12 @@ make web-test                       # builds Web/site/ and runs the tests
 python3 -m http.server -d Web/site  # then open http://localhost:8000
 ```
 The files are in `Web/`:
-- `hex_web.cpp`: the functions the page calls (new game, play, engine search and its statistics per cell, undo, board, model loading).
+- `hex_web.cpp`: the functions the page calls (new game, play, engine search and its statistics per cell, the network's priors and estimate, undo, board, model loading).
 - `build.sh`: compiles it with the engines to `hex.wasm` (WASI, no threads: `HEX_SINGLE_THREAD`, no files: `HEX_NO_FILES`) and copies the page and the models into `Web/site/`.
 - `hex_engine.mjs`: loads `hex.wasm` with the few system functions it needs (clock, random numbers, console output).
 - `worker.mjs`: runs the engines in a Web Worker (one per core), so that the page stays responsive while an engine thinks.
 - `index.html`, `style.css`, `app.mjs`: the page, the board (SVG) and the game.
-- `analysis.mjs`: the analysis view (shading of the last search, chart and table of the estimates).
+- `analysis.mjs`: the analysis view (shading of the last search or of the network's priors, chart and table of the estimates).
 - `test_web.cpp` (native) and `test_wasm.mjs` (Node, on `hex.wasm`): games between all the engines, checking the rules, the winning path and undo.
 
 ## Code Explanations

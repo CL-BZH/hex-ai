@@ -272,3 +272,33 @@ HEX_EXPORT(hex_has_model) int hex_has_model(int n)
 {
   return networks.count(static_cast<uint>(n)) ? 1 : 0;
 }
+
+// The AlphaZero network's view of the current position, before any search:
+// n * n + 1 numbers, the prior of each move of the player to move (row * n +
+// column; 0 on occupied cells) and its estimated chance of winning in
+// [0, 1]. A null pointer if no model is loaded for the board size or if the
+// game is over
+HEX_EXPORT(hex_network_view) const double* hex_network_view()
+{
+  static std::vector<double> view;
+  const uint n = game.n;
+  auto it = networks.find(n);
+  if (it == networks.end() || game.winner >= 0) return nullptr;
+  az::NetEvaluator evaluator(it->second);
+  const uint player = to_move();
+  const auto e = evaluator.evaluate(*game.board, player);
+  view.assign(n * n + 1, 0.0);
+  double sum = 0;
+  for (uint i = 0; i < n * n; ++i)
+  {
+    // The network works in the frame of the player to move
+    auto m = az::to_board_move(n, i, player);
+    if (!is_free(m[0], m[1])) continue;
+    view[m[0] * n + m[1]] = e.policy[i];
+    sum += e.policy[i];
+  }
+  if (sum > 0)
+    for (uint i = 0; i < n * n; ++i) view[i] /= sum;
+  view[n * n] = 0.5 * (static_cast<double>(e.value) + 1.0);
+  return view.data();
+}

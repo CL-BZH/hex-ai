@@ -57,7 +57,13 @@
     <label title="The engines search on several cores at once">Cores
       <select id="cores"></select>
     </label>
-    <label class="check"><input type="checkbox" id="analysis"> Analysis</label>
+    <label>Analysis
+      <select id="analysis">
+        <option value="off">Off</option>
+        <option value="search">Engine's search</option>
+        <option value="network">AlphaZero network</option>
+      </select>
+    </label>
     <div class="buttons">
       <button id="new">New game</button>
       <button id="undo">Undo</button>

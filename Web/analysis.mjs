@@ -57,6 +57,37 @@ export function searchCells(a) {
   return out;
 }
 
+/*
+ * The AlphaZero network's priors for the player to move (view: { prior,
+ * winChance }, prior per cell): where the network would play before any
+ * search, which is where the search starts looking. Same format as
+ * searchCells().
+ */
+export function networkCells(view, n) {
+  const out = new Map();
+  const max = Math.max(...view.prior);
+  if (!(max > 0)) return out;
+  const order = view.prior.map((p, i) => [p, i]).filter(([p]) => p > 0)
+                    .sort((a, b) => b[0] - a[0]);
+  const top = new Set(order.slice(0, 5).filter(([p]) => p >= 0.01)
+                          .map(([, i]) => i));
+  for (const [p, i] of order)
+    out.set(i, {
+      t: p / max,
+      text: top.has(i) ? pct(p) : "",
+      detail: `network prior ${p < 0.001 ? "< 0.1%"
+                               : `${(100 * p).toFixed(p < 0.1 ? 1 : 0)}%`}`,
+    });
+  return out;
+}
+
+export function networkCaption(view, toMove) {
+  const side = COLORS[toMove];
+  return `Shading: the AlphaZero network's prior for ${side}, to move: ` +
+         `where it would play before any search (darker = more likely). ` +
+         `Its estimate of ${side}'s chance of winning: ${pct(view.winChance)}.`;
+}
+
 export function searchCaption(a) {
   const side = `${COLORS[a.color]} (${a.who})`;
   const where = `row ${a.move.row}, column ${a.move.col}`;

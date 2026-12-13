@@ -134,6 +134,7 @@ web-test: web
 	$(CXX) $(CXXFLAGS) -I. -IWeb -o Web/test_web Web/test_web.cpp $(LFLAGS)
 	./Web/test_web
 	node Web/test_wasm.mjs Web/site/hex.wasm Models
+	for f in Web/*.mjs; do node --check $$f || exit 1; done
 
 $(OBJS): .build_flags
 

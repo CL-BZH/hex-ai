@@ -59,6 +59,12 @@ async function handle(msg) {
         throw new Error(`No AlphaZero model for ${hex.size()}x${hex.size()}`);
       return hex.search(engine, msg.timeMs);
     }
+    // The AlphaZero network's view of the position (null without a model)
+    case "network": {
+      const n = hex.size();
+      if (!(await ensureModel(n))) return null;
+      return hex.networkView();
+    }
     case "undo":
       hex.undo(msg.count);
       return state();
