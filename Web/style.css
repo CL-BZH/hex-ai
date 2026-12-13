@@ -118,3 +118,75 @@ footer {
   padding-bottom: 24px;
 }
 footer a { color: var(--blue); }
+
+/* Analysis view */
+.controls label.check {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.95rem;
+  color: var(--ink);
+  padding-bottom: 6px;
+}
+.shade { pointer-events: none; stroke: none; }
+.shade.blue { fill: var(--blue); }
+.shade.red { fill: var(--red); }
+.shade-label {
+  font-size: 11px;
+  font-weight: 600;
+  text-anchor: middle;
+  dominant-baseline: central;
+  fill: var(--ink);
+  pointer-events: none;
+}
+.shade-label.on-dark { fill: white; }
+
+#analysis-panel { width: 100%; max-width: 680px; }
+#caption { color: var(--muted); text-align: center; margin: 4px 0 14px; }
+#analysis-panel h2 { font-size: 1rem; margin: 0; }
+.key { margin: 2px 0 4px; font-size: 0.85rem; color: var(--muted); }
+.dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  margin: 0 4px 0 10px;
+  vertical-align: 0;
+}
+.key .dot:first-child { margin-left: 0; }
+.dot.blue { background: var(--blue); }
+.dot.red { background: var(--red); }
+#chart { width: 100%; height: auto; display: block; }
+.chart-grid line { stroke: #e6dfcd; stroke-width: 1; }
+.chart-grid line.mid { stroke: #b9ae93; stroke-dasharray: 4 4; }
+.tick, .axis-title { font-size: 11px; fill: var(--muted); }
+.tick.y { text-anchor: end; dominant-baseline: central; }
+.tick.x, .axis-title { text-anchor: middle; }
+.chart-line { fill: none; stroke-width: 2; stroke-linejoin: round; }
+.chart-line.blue { stroke: var(--blue); }
+.chart-line.red { stroke: var(--red); }
+.chart-dot { stroke: var(--bg); stroke-width: 2; }
+.chart-dot.blue { fill: var(--blue); }
+.chart-dot.red { fill: var(--red); }
+.crosshair { stroke: #6c665a; stroke-width: 1; pointer-events: none; }
+details { margin: 6px 0 0; font-size: 0.9rem; }
+summary { cursor: pointer; color: var(--muted); }
+table { border-collapse: collapse; margin-top: 6px; }
+th, td { padding: 2px 12px 2px 0; text-align: left; }
+th { color: var(--muted); font-weight: 600; }
+
+#tooltip {
+  position: fixed;
+  z-index: 10;
+  pointer-events: none;
+  background: white;
+  border: 1px solid #d8cfb8;
+  border-radius: 6px;
+  padding: 6px 9px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+  font-size: 0.85rem;
+  max-width: 320px;
+}
+#tooltip strong { display: block; color: var(--ink); }
+#tooltip span { display: block; color: var(--muted); }
+#tooltip span:empty { display: none; }

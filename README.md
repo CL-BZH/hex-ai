@@ -211,6 +211,12 @@ The engines also run in a web page, compiled to WebAssembly: <https://cl-bzh.git
 
 ![web_page](./Images/web_page.png "The web page: a human (Blue) against AlphaZero (Red) on 7x7")
 
+With **Analysis** checked, the page shows what the engines think:
+- On the board, right after an engine's move, the shading shows its search: for MCTS and AlphaZero the share of the simulations given to each move (they play the most visited one), for MC its estimated chance of winning with each move (every move gets about the same number of playouts, and MC plays the best estimate). The five most important cells are labelled, and the tooltip gives every cell's numbers.
+- Below the board, a chart follows Blue's chance of winning as each engine estimates it after its moves, one line per engine (with a table of the same numbers). The two lines can disagree for a long time: in the game below, AlphaZero (Red) saw its win at move 6, while MCTS (Blue) realized it only gradually, over the next ten moves.
+
+![web_analysis](./Images/web_analysis.png "Analysis: MCTS (Blue) against AlphaZero (Red) on 7x7")
+
 The page searches on several cores (the *Cores* setting, by default all of them up to 8): each core runs its own copy of the engines (a Web Worker with its own WebAssembly instance and its own copy of the game), all of them search the same position independently, and their statistics are added up move by move: the visits and expected wins for MCTS and AlphaZero, which then play the most visited move, and the path qualities for MC, which plays the move with the best estimate. This is how the C++ AlphaZero engine combines its threads (independent searches added at the root; the C++ MCTS shares one tree between its threads instead), so the number of simulations grows with the number of cores. WebAssembly threads sharing one tree would need the page to be served with cross-origin isolation headers, which GitHub Pages does not send.
 
 On one core the engines search less than `./hex` with several threads. Per core and per second, on an empty 9x9 board: about 60 000 to 80 000 MCTS simulations, 10 000 to 13 000 MC playouts and 60 to 75 AlphaZero simulations (one network evaluation each); about 3 000 AlphaZero simulations on 5x5 and 200 on 7x7. With 2 cores, the page ran 140 000 MCTS simulations, 24 000 MC playouts and 105 AlphaZero simulations in one second on 9x9.
@@ -226,6 +232,7 @@ The files are in `Web/`:
 - `hex_engine.mjs`: loads `hex.wasm` with the few system functions it needs (clock, random numbers, console output).
 - `worker.mjs`: runs the engines in a Web Worker (one per core), so that the page stays responsive while an engine thinks.
 - `index.html`, `style.css`, `app.mjs`: the page, the board (SVG) and the game.
+- `analysis.mjs`: the analysis view (shading of the last search, chart and table of the estimates).
 - `test_web.cpp` (native) and `test_wasm.mjs` (Node, on `hex.wasm`): games between all the engines, checking the rules, the winning path and undo.
 
 ## Code Explanations

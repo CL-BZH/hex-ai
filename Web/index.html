@@ -57,6 +57,7 @@
     <label title="The engines search on several cores at once">Cores
       <select id="cores"></select>
     </label>
+    <label class="check"><input type="checkbox" id="analysis"> Analysis</label>
     <div class="buttons">
       <button id="new">New game</button>
       <button id="undo">Undo</button>
@@ -68,7 +69,23 @@
     <svg id="board" role="img" aria-label="Hex board"></svg>
     <p id="status" aria-live="polite"></p>
     <p id="info"></p>
+    <div id="analysis-panel" hidden>
+      <p id="caption"></p>
+      <h2>Blue's chance of winning, as estimated by the engines</h2>
+      <p class="key"><span class="dot blue"></span>Blue's engine, after its moves
+        <span class="dot red"></span>Red's engine, after its moves</p>
+      <svg id="chart" role="img"
+           aria-label="Blue's chance of winning over the game"></svg>
+      <details>
+        <summary>As a table</summary>
+        <table>
+          <thead><tr><th>Move</th><th>Estimated by</th><th>Blue</th><th>Red</th></tr></thead>
+          <tbody id="estimates-table"></tbody>
+        </table>
+      </details>
+    </div>
   </section>
+  <div id="tooltip" role="tooltip" hidden><strong></strong><span></span></div>
 </main>
 
 <footer>

@@ -15,6 +15,6 @@ mkdir -p "$OUT/models"
 $ZIG c++ -target wasm32-wasi -O2 -s -std=c++20 \
   -DHEX_SINGLE_THREAD -DHEX_NO_FILES -fexceptions -mexec-model=reactor \
   -I. Web/hex_web.cpp Web/wasm_runtime.cpp -o "$OUT/hex.wasm"
-cp Web/index.html Web/style.css Web/app.mjs Web/worker.mjs Web/hex_engine.mjs "$OUT/"
+cp Web/index.html Web/style.css Web/app.mjs Web/worker.mjs Web/hex_engine.mjs Web/analysis.mjs "$OUT/"
 cp Models/alphazero_4x4.bin Models/alphazero_5x5.bin Models/alphazero_7x7.bin Models/alphazero_9x9.bin "$OUT/models/"
 echo "Built $OUT ($(wc -c < "$OUT/hex.wasm") bytes of WebAssembly)"

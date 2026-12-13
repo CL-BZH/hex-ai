@@ -13,7 +13,13 @@ const ui = {
   players: [$("player0"), $("player1")],
   newGame: $("new"), undo: $("undo"), pause: $("pause"),
   board: $("board"), status: $("status"), info: $("info"),
+  analysis: $("analysis"), analysisPanel: $("analysis-panel"),
+  caption: $("caption"), chart: $("chart"), table: $("estimates-table"),
+  tooltip: $("tooltip"),
 };
+
+import { searchCells, searchCaption, drawEstimates, fillTable, showTooltip,
+         hideTooltip } from "./analysis.mjs";
 
 // ---- Workers ----------------------------------------------------------------
 // One worker per core, each with its own copy of the game: they all play the
@@ -129,6 +135,8 @@ let generation = 0;   // incremented by New game: stale answers are ignored
 let thinking = false; // an engine is choosing a move
 let paused = false;   // engine vs engine games can be paused
 let lastInfo = null;  // the last engine move's estimate
+let lastSearch = null; // the last engine search, for the analysis view
+let estimates = [];    // the engines' estimates: { move, color, who, winChance }
 
 const playerOf = (color) => ui.players[color].value;
 const isHuman = (color) => playerOf(color) === "Human";
@@ -178,6 +186,11 @@ function drawBoard() {
 
   const playable = humanTurn() && !thinking;
   const last = game.moves.at(-1);
+  // Analysis: the last engine search, while its move is the last one played
+  const showSearch = ui.analysis.checked && lastSearch &&
+                     lastSearch.moveCount === game.moves.length;
+  const shading = showSearch ? searchCells(lastSearch) : new Map();
+  const shadeColor = showSearch && lastSearch.color === 0 ? "blue" : "red";
   const cells = el("g", {}, svg);
   for (let r = 0; r < n; ++r)
     for (let c = 0; c < n; ++c) {
@@ -188,12 +201,33 @@ function drawBoard() {
         points: points.join(" "),
         class: "hex" + (playable && v === 0 ? " playable" : ""),
       }, cells);
+      const shade = shading.get(r * n + c);
+      if (shade) {
+        el("polygon", {
+          points: points.join(" "),
+          class: `shade ${shadeColor}`,
+          "fill-opacity": (0.05 + 0.85 * shade.t).toFixed(3),
+        }, cells);
+      }
+      if (shade || (playable && v === 0)) {
+        const where = `row ${r}, column ${c}`;
+        const played = showSearch && lastSearch.move.row === r &&
+                       lastSearch.move.col === c;
+        hex.addEventListener("pointermove", (event) => {
+          if (shade)
+            showTooltip(ui.tooltip, event, shade.detail,
+                        where + (played ? " (played)" : ""));
+          else
+            showTooltip(ui.tooltip, event, where, "");
+        });
+        hex.addEventListener("pointerleave", () => hideTooltip(ui.tooltip));
+      }
       if (v === 0) {
-        if (playable) {
-          hex.addEventListener("click", () => humanPlay(r, c));
-          const title = el("title", {}, hex);
-          title.textContent = `row ${r}, column ${c}`;
-        }
+        if (playable) hex.addEventListener("click", () => humanPlay(r, c));
+        if (shade && shade.text)
+          el("text", {
+            x, y, class: "shade-label" + (shade.t > 0.55 ? " on-dark" : ""),
+          }, cells).textContent = shade.text;
         continue;
       }
       const color = (v & 3) === 1 ? "blue" : "red";
@@ -283,9 +317,25 @@ function showError(message) {
   ui.status.textContent = "Error: " + message;
 }
 
+function showAnalysis() {
+  const on = ui.analysis.checked;
+  ui.analysisPanel.hidden = !on;
+  if (!on) return;
+  const shown = lastSearch && lastSearch.moveCount === game.moves.length;
+  ui.caption.textContent = shown
+      ? searchCaption(lastSearch)
+      : estimates.length
+          ? "The shading shows an engine's search right after its move."
+          : "Let an engine play to see its search and its estimates.";
+  drawEstimates(ui.chart, ui.tooltip, estimates, game.moves.length);
+  fillTable(ui.table, estimates);
+}
+
 function render() {
+  hideTooltip(ui.tooltip);
   drawBoard();
   showStatus();
+  showAnalysis();
 }
 
 // ---- Game loop --------------------------------------------------------------
@@ -294,6 +344,8 @@ async function newGame() {
   const gen = ++generation;
   paused = false;
   lastInfo = null;
+  lastSearch = null;
+  estimates = [];
   thinking = false;
   const n = Number(ui.size.value);
   const azMissing = [0, 1].filter(
@@ -345,6 +397,11 @@ async function step() {
     if (!s.played) throw new Error(`${who} chose an occupied cell`);
     thinking = false;
     game = s;
+    lastSearch = { moveCount: s.moves.length, color, who, n: s.n, move,
+                   cells: info.cells, simulations: info.simulations };
+    if (who !== "Dummy" && info.winChance >= 0)
+      estimates.push({ move: s.moves.length, color, who,
+                       winChance: info.winChance });
     lastInfo = engineInfo(color, who, {
       move,
       info: { ...info, ms: performance.now() - t0, cores: workers.length },
@@ -382,6 +439,7 @@ async function undo() {
   if (gen !== generation) return;
   game = s;
   lastInfo = null;
+  estimates = estimates.filter((e) => e.move <= game.moves.length);
   render();
   step();
 }
@@ -397,6 +455,14 @@ ui.cores.addEventListener("change", async () => {
   await resizePool(Number(ui.cores.value));
   render();
 });
+
+ui.analysis.addEventListener("change", () => {
+  try { localStorage.setItem("hex-analysis", ui.analysis.checked ? "1" : ""); }
+  catch { /* no storage: the setting is not remembered */ }
+  if (game) render();
+});
+try { ui.analysis.checked = localStorage.getItem("hex-analysis") === "1"; }
+catch { /* no storage */ }
 
 ui.newGame.addEventListener("click", newGame);
 ui.size.addEventListener("change", newGame);
