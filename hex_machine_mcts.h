@@ -149,7 +149,6 @@ struct HexMachineMCTS : HexMachineEngine
                  uint iterations_factor = 200, uint time_ms = 0,
                  uint virtual_loss = 1)
       : HexMachineEngine(board_size, MachineType::MCTS, threads, stats_ptr),
-        iterations_factor(iterations_factor),
         time_ms(time_ms),
         virtual_loss(virtual_loss),
         exploration_param(get_exploration_constant(board_size)),
@@ -231,7 +230,6 @@ struct HexMachineMCTS : HexMachineEngine
   }
 
 private:
-  uint iterations_factor;
   uint base_iterations;
 
   // Thinking time per move in milliseconds (0: use the iteration budget)

@@ -308,6 +308,10 @@ struct Graph_T
     return false;
   }
 
+  // Derived graphs (ColoredGraph, RandomGraph) are deleted through Graph
+  // pointers
+  virtual ~Graph_T() = default;
+
   // List all nodes n_i id such that there is an edge from node n_1 to n_i
   // and give their distances
   virtual void get_neighbors(const Node& n1,

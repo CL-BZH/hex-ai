@@ -449,14 +449,11 @@ On 9x9 the colors hardly matter any more: the gap between the engines is far lar
 - Boards larger than 5x5 need a GPU for the training (the 7x7 model took 4.5 h on a T4, the 9x9 one 8 h) and a bigger network.
 - In self-play the first player wins almost every game (as it should on small boards), so the value head mostly sees won positions for Blue; on random 4x4 positions it predicts the winner correctly 77% of the time. Positions from a wider range of play (or the swap rule) would help.
 - The search tree is not reused from one move to the next.
-- The batched search changes the search a little (virtual losses steer the descents of a batch away from each other), so with `native` the default batch size is 1. The CUDA build has been used on Kaggle (PyTorch 2.11 with CUDA 13, Tesla T4) for the 7x7 model.
-
-### History
-A first C++ attempt (December 2025, never committed) could not learn: its network had no backward pass and its training step was a placeholder, and its search mixed two sign conventions for the values. The code above is a rewrite. The Python/PyTorch prototype written before it is kept in [`Alphazero-python/`](Alphazero-python/) (its README describes that version).
+- The batched search changes the search a little (virtual losses steer the descents of a batch away from each other), so with `native` the default batch size is 1. The CUDA build has been used on Kaggle (PyTorch 2.11 with CUDA 13, Tesla T4) for the 7x7 and 9x9 models.
 
 ----
 ## To Do
-- AlphaZero: measure the 9x9 model at equal time, train it longer (from its checkpoint), reuse the search tree between moves
+- AlphaZero: time-odds matches (how much more time MCTS needs to match it), a faster network evaluation on the CPU, reuse the search tree between moves (and think during the opponent's time)
 - Add the swap rule (to remove the first-player advantage)
 - Add opening book support
 - Implement transposition tables for graph isomorphism
