@@ -119,6 +119,25 @@ for (const [engine, name] of [[1, "MC"], [2, "MCTS"], [3, "AlphaZero"]]) {
   check(c.score.every((v, i) => v >= 0 && (name === "MC" || v <= c.visits[i] + 1e-9)),
         `${name}: scores`);
 }
+// A lost position for AlphaZero (Red): every move looks lost and gets about
+// the same visits. Among the most visited, it must choose the best value,
+// not the first cell (it used to fill row 0 from left to right)
+if (existsSync(`${modelDir}/alphazero_7x7.bin`)) {
+  hex.loadModel(readFileSync(`${modelDir}/alphazero_7x7.bin`));
+  hex.newGame(7);
+  for (const [r, c] of [[3, 3], [0, 0], [3, 4], [6, 6], [4, 2], [0, 6], [2, 5]])
+    hex.play(r, c);
+  const { move, info } = hex.search(3, 200);
+  const v = info.cells.visits, sc = info.cells.score;
+  const max = Math.max(...v);
+  let bestMean = -1;
+  for (let i = 0; i < 49; ++i)
+    if (v[i] === max) bestMean = Math.max(bestMean, sc[i] / v[i]);
+  const m = move.row * 7 + move.col;
+  check(info.winChance < 0.1, "AlphaZero sees the position as lost");
+  check(v[m] === max && sc[m] / v[m] === bestMean,
+        "AlphaZero, lost: most visited move with the best value");
+}
 hex.newGame(3);
 hex.play(0, 0); hex.play(1, 0); hex.play(0, 1); hex.play(2, 0);
 const forced = hex.search(2, 100);  // Blue wins at (0, 2)

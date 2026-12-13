@@ -102,8 +102,16 @@ function mergeSearches(results, engine, n) {
     }
     winChance = bestP;
   } else {
+    // The most visited move, ties broken by the mean score. Ties are common
+    // when the engine sees itself lost: every move then has the same few
+    // visits, and the score keeps it playing the move that resists best
+    // instead of the first free cell
+    const mean = (i) => score[i] / visits[i];
     for (let i = 0; i < nn; ++i)
-      if (visits[i] > 0 && (best < 0 || visits[i] > visits[best])) best = i;
+      if (visits[i] > 0 &&
+          (best < 0 || visits[i] > visits[best] ||
+           (visits[i] === visits[best] && mean(i) > mean(best))))
+        best = i;
     const total = visits.reduce((a, b) => a + b, 0);
     winChance = total > 0 ? score.reduce((a, b) => a + b, 0) / total : -1;
   }

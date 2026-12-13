@@ -82,7 +82,7 @@ struct HexMachineAlphaZero : HexMachineEngine
     search_cfg.batch_size = 1;
   }
 
-    std::string get_name() const override
+  std::string get_name() const override
   {
     return label.empty() ? "AlphaZero" : label;
   }
@@ -99,7 +99,8 @@ struct HexMachineAlphaZero : HexMachineEngine
 
     const uint n = board_size;
     std::vector<float> counts(n * n, 0.0f);
-    std::vector<double> values(n * n, 0.0);  // summed child values
+    std::vector<double> values(n * n, 0.0);   // summed child values
+    std::vector<double> priors(n * n, -1.0);  // -1: not a legal move
     double value_sum = 0;
     uint visits = 0;
     hex_mt::mutex mtx;
@@ -118,6 +119,7 @@ struct HexMachineAlphaZero : HexMachineEngine
         value_sum += child->value_sum;
         visits += child->visits;
         values[child->move] += child->value_sum;
+        priors[child->move] = child->prior;
       }
     };
 
@@ -125,9 +127,22 @@ struct HexMachineAlphaZero : HexMachineEngine
     for (auto& seed : seeds) seed = rd();
     hex_mt::run_parallel(threads, [&](unsigned t) { worker(seeds[t]); });
 
+    // The most visited move; ties broken by the value, then by the prior.
+    // Ties are common in a lost position: every move then looks lost (Q near
+    // -1), so the search tries each of them once (an unvisited move counts
+    // as 0) and the visits are all equal. The value then keeps the engine
+    // playing the move that resists best, instead of the first one.
+    auto better = [&](uint i, uint j)
+    {
+      if (counts[i] != counts[j]) return counts[i] > counts[j];
+      const double qi = counts[i] > 0 ? values[i] / counts[i] : -2.0;
+      const double qj = counts[j] > 0 ? values[j] / counts[j] : -2.0;
+      if (qi != qj) return qi > qj;
+      return priors[i] > priors[j];
+    };
     uint best = 0;
-    for (uint i = 1; i < n * n; ++i)
-      if (counts[i] > counts[best]) best = i;
+    for (uint i = 0; i < n * n; ++i)
+      if (priors[i] >= 0 && (priors[best] < 0 || better(i, best))) best = i;
     auto move = az::to_board_move(n, best, machine_player_id);
     board_row = move[0];
     board_column = move[1];
