@@ -69,6 +69,10 @@ Blue Player won! (the b's show the winning path)
                 0   1   2   3   4   5   6
 ```
 
+In a terminal the plain version draws the stones in color: Blue in blue, Red in red, the winning path in reverse video, and the row numbers (Blue's West and East sides) in blue and the column numbers (Red's North and South sides) in red. Colors are only used when the output is a terminal, not a file or a pipe, and setting the `NO_COLOR` environment variable turns them off.
+
+![terminal_colors_example](./Images/terminal_colors.png "Colors in a plain terminal")
+
 #### With ncurses
 ![ncurses_board_example](./Images/ncurses_board_example.png "With ncurses")
 

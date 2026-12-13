@@ -1,7 +1,11 @@
 #ifndef HEX_UI_H
 #define HEX_UI_H
 
+#include <unistd.h>
+
 #include <algorithm>
+#include <cstdlib>
+#include <cstring>
 #include <functional>
 #include <iostream>
 #include <queue>
@@ -312,8 +316,68 @@ struct HexUI
 #ifdef _NCURSES
     nc_draw(str);
 #else
-    print(str);
+    print(ansi_colors() ? colorize(str) : str);
 #endif
+  }
+
+  /*
+   * Colors in a plain terminal (without ncurses), with ANSI escape codes:
+   * only when the output is a terminal (not a file or a pipe) and the
+   * NO_COLOR environment variable is not set (https://no-color.org)
+   */
+  static bool ansi_colors()
+  {
+    static const bool on = []
+    {
+      const char* term = std::getenv("TERM");
+      return isatty(STDOUT_FILENO) && std::getenv("NO_COLOR") == nullptr &&
+             !(term != nullptr && std::strcmp(term, "dumb") == 0);
+    }();
+    return on;
+  }
+
+  /*
+   * Board drawn by HexBoard::draw_board(): Blue stones ('B') in blue, Red
+   * stones ('R') in red, the winning path ('b' or 'r') in reverse video, the
+   * row numbers (on Blue's West and East sides) in blue and the column
+   * numbers (on Red's North and South sides) in red
+   */
+  static std::string colorize(const std::string& board)
+  {
+    static const char* blue = "\033[1;34m";
+    static const char* red = "\033[1;31m";
+    static const char* blue_path = "\033[1;7;34m";
+    static const char* red_path = "\033[1;7;31m";
+    static const char* reset = "\033[0m";
+    std::vector<std::string> lines;
+    std::stringstream in(board);
+    for (std::string line; std::getline(in, line);) lines.push_back(line);
+    std::string out;
+    for (size_t i = 0; i < lines.size(); ++i)
+    {
+      // The first and the last lines hold the column numbers
+      const bool column_numbers = (i == 0) || (i + 1 == lines.size());
+      for (char c : lines[i])
+      {
+        const char* color = nullptr;
+        if (c == 'B')
+          color = blue;
+        else if (c == 'R')
+          color = red;
+        else if (c == 'b')
+          color = blue_path;
+        else if (c == 'r')
+          color = red_path;
+        else if (c >= '0' && c <= '9')
+          color = column_numbers ? red : blue;
+        if (color != nullptr)
+          out += std::string(color) + c + reset;
+        else
+          out += c;
+      }
+      out += '\n';
+    }
+    return out;
   }
 
 private:
