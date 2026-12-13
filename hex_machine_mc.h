@@ -66,6 +66,7 @@ struct HexMachineMcIA : HexMachineEngine
                        uint machine_player_id)
   {
     uint runs{get_number_runs(board)};
+    unsigned long playouts{0};  // in total, for last_move_info()
 
     // Store all possible positions with their probability of winning
     std::priority_queue<Position> best_positions;
@@ -141,6 +142,7 @@ struct HexMachineMcIA : HexMachineEngine
           // Release the selected position for it to be selected by
           // select() in machine_play()
           board_copy.release_board_node(selected_node_id);
+          last_info = MoveInfo{1.0, 0};  // winning move, no playout needed
           return;
         }
 
@@ -163,6 +165,7 @@ struct HexMachineMcIA : HexMachineEngine
         // each thread computed (see mc_task())
         double total_runs{std::accumulate(results.runs_done.begin(),
                                           results.runs_done.end(), 0.0)};
+        playouts += static_cast<unsigned long>(total_runs);
         double player_avg_quality{
             std::accumulate(results.player_quality_sum.begin(),
                             results.player_quality_sum.end(), 0.0) /
@@ -196,6 +199,8 @@ struct HexMachineMcIA : HexMachineEngine
     Position best_pos{best_positions.top()};
     board_row = best_pos.board_row;
     board_column = best_pos.board_column;
+    last_info.win_chance = best_pos.winning_proba;
+    last_info.simulations = playouts;
 
     // Stop the chrono
     auto stop{std::chrono::high_resolution_clock::now()};
@@ -377,29 +382,16 @@ private:
     // Compute remains = runs % threads (hence 'remains' is in [0, threads) )
     uint remains{runs - min_runs_per_thread * threads};
 
-    std::vector<std::thread> spawned_thread;
+    std::vector<uint> thread_runs(threads, min_runs_per_thread);
+    // Distribute the 'remains' runs between threads
+    for (uint t{0}; t < remains; ++t) ++thread_runs[t];
 
-    for (uint t{0}; t < threads; ++t)
-    {
-      uint thread_runs{min_runs_per_thread};
-      // Distribute the 'remains' runs between threads
-      if (remains > 0)
-      {
-        --remains;
-        ++thread_runs;
-      }
-
-      // Spawn threads to run the trials in parallel
-      spawned_thread.push_back(std::thread(&HexMachineMcIA::mc_task, this, t,
-                                           thread_runs, selected_node_id,
-                                           machine_player_id, board));
-    }
-
-    // Join threads
-    for (auto& thrd : spawned_thread)
-    {
-      thrd.join();
-    }
+    // Run the trials in parallel (in this thread if there is only one)
+    hex_mt::run_parallel(threads,
+                         [&](unsigned t) {
+                           mc_task(t, thread_runs[t], selected_node_id,
+                                   machine_player_id, board);
+                         });
   }
 
   // Generate a bell-shape curve

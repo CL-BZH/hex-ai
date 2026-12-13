@@ -344,6 +344,7 @@ struct HexNet
   }
 
   // ---- Saving / loading (always stored as 32-bit floats)
+#ifndef HEX_NO_FILES  // file streams (not in the WebAssembly build)
   void save(const std::string& filename) const
   {
     std::ofstream f(filename, std::ios::binary);
@@ -351,6 +352,7 @@ struct HexNet
     write(f);
     if (!f) throw std::runtime_error("Error while writing " + filename);
   }
+#endif
 
   // The model file's content, also embedded in the training checkpoints
   void write(std::ostream& f) const
@@ -363,12 +365,14 @@ struct HexNet
             data.size() * sizeof(float));
   }
 
+#ifndef HEX_NO_FILES  // file streams (not in the WebAssembly build)
   static NetConfig read_config(const std::string& filename)
   {
     std::ifstream f(filename, std::ios::binary);
     if (!f) throw std::runtime_error("Cannot read " + filename);
     return read_config(f, filename);
   }
+#endif
 
   static NetConfig read_config(std::istream& f, const std::string& filename)
   {
@@ -383,12 +387,14 @@ struct HexNet
     return NetConfig{dims[0], dims[1], dims[2], dims[3], v1};
   }
 
+#ifndef HEX_NO_FILES  // file streams (not in the WebAssembly build)
   static HexNet load(const std::string& filename)
   {
     std::ifstream f(filename, std::ios::binary);
     if (!f) throw std::runtime_error("Cannot read " + filename);
     return read(f, filename);
   }
+#endif
 
   // Reads what write() wrote ('filename' only for the error messages)
   static HexNet read(std::istream& f, const std::string& filename)

@@ -145,6 +145,7 @@ struct Graph_T
    * 2 and 5 with a cost of 9.5, an edge between nodes 2 and 7 with a cost of 1,
    * an edge between nodes 4 and 9 with a cost of 10.3.
    */
+#ifndef HEX_NO_FILES  // file streams (not in the WebAssembly build)
   Graph_T(const std::string& fname)
   {
     std::ifstream ifs(fname, std::ios_base::in);
@@ -178,6 +179,7 @@ struct Graph_T
     }
     ifs.close();
   }
+#endif
 
   /*
    * Construct an undirected graph with no edge (set edges' weights to infinity)

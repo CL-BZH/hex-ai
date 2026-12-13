@@ -103,7 +103,7 @@ AZ_ORACLE = alphazero_oracle
 #
 # The following part of the makefile is generic
 
-.PHONY: depend clean test FORCE
+.PHONY: depend clean test web web-test FORCE
 
 all:    $(MAIN) $(AZ_TRAIN)
 
@@ -124,6 +124,17 @@ $(AZ_TEST): Tests/test_alphazero.cpp .build_flags
 test: $(AZ_TEST)
 	./$(AZ_TEST)
 
+# The web version (Web/site/, needs Zig: pip install ziglang) and its tests:
+# the browser glue in C++ (Web/test_web.cpp) and the WebAssembly engines in
+# Node (Web/test_wasm.mjs)
+web:
+	Web/build.sh
+
+web-test: web
+	$(CXX) $(CXXFLAGS) -I. -IWeb -o Web/test_web Web/test_web.cpp $(LFLAGS)
+	./Web/test_web
+	node Web/test_wasm.mjs Web/site/hex.wasm Models
+
 $(OBJS): .build_flags
 
 .cpp.o:
@@ -138,6 +149,7 @@ FORCE:
 
 clean:
 	$(RM) *.o *.d Tests/*.d *~ $(MAIN) $(AZ_TRAIN) $(AZ_TEST) $(AZ_ORACLE) .build_flags
+	$(RM) -r Web/site Web/test_web
 
 depend: $(SRCS)
 	makedepend $(INCLUDES) $^

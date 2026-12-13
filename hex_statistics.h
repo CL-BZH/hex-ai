@@ -98,6 +98,7 @@ public:
     total_games = 0;
     last_winner.clear();
   }
+#ifndef HEX_NO_FILES  // file streams (not in the WebAssembly build)
   void export_to_csv(const std::string& filename) const
   {
     std::ofstream file(filename);
@@ -144,6 +145,7 @@ public:
            << "," << stats.total_moves << "," << avg_time.count() << "\n";
     }
   }
+#endif
 };
 
 #endif  // HEX_STATISTICS_H

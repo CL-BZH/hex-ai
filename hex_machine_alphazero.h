@@ -20,7 +20,6 @@
 #include <iomanip>
 #include <iostream>
 #include <memory>
-#include <thread>
 
 #include "hex_alphazero.h"
 #include "hex_machine_engine.h"
@@ -30,6 +29,7 @@
 
 struct HexMachineAlphaZero : HexMachineEngine
 {
+#ifndef HEX_NO_FILES  // reads the model file (not in the WebAssembly build)
   HexMachineAlphaZero(uint board_size, const std::string& model_file,
                       uint threads = 1, bool quiet_mode = false,
                       HexStatistics* stats_ptr = nullptr,
@@ -63,8 +63,26 @@ struct HexMachineAlphaZero : HexMachineEngine
 #endif
     search_cfg.batch_size = batch ? batch : (device == "native" ? 1 : 8);
   }
+#endif
 
-  std::string get_name() const override
+  // The same with a network already loaded (e.g. from memory in the web
+  // version, see Web/hex_web.cpp); native device only
+  HexMachineAlphaZero(uint board_size, hexnn::HexNet<float> network,
+                      uint threads = 1, uint simulations = 400,
+                      uint time_ms = 0, double c_puct = 1.5)
+      : HexMachineEngine(board_size, MachineType::AlphaZero, threads, nullptr),
+        net(std::move(network)),
+        quiet_mode(true),
+        simulations(simulations),
+        time_ms(time_ms)
+  {
+    if (static_cast<uint>(net.cfg.board_size) != board_size)
+      throw std::runtime_error{"The model was trained for another board size"};
+    search_cfg.c_puct = c_puct;
+    search_cfg.batch_size = 1;
+  }
+
+    std::string get_name() const override
   {
     return label.empty() ? "AlphaZero" : label;
   }
@@ -83,7 +101,7 @@ struct HexMachineAlphaZero : HexMachineEngine
     std::vector<float> counts(n * n, 0.0f);
     double value_sum = 0;
     uint visits = 0;
-    std::mutex mtx;
+    hex_mt::mutex mtx;
 
     auto worker = [&](uint seed)
     {
@@ -92,7 +110,7 @@ struct HexMachineAlphaZero : HexMachineEngine
       az::Search search(board, machine_player_id, *evaluator, search_cfg, gen);
       search.run(budget, deadline);
       auto c = search.visit_counts();
-      std::lock_guard<std::mutex> lock(mtx);
+      hex_mt::lock_guard<hex_mt::mutex> lock(mtx);
       for (uint i = 0; i < n * n; ++i) counts[i] += c[i];
       for (const auto& child : search.root_node().children)
       {
@@ -101,10 +119,9 @@ struct HexMachineAlphaZero : HexMachineEngine
       }
     };
 
-    std::vector<std::thread> pool;
-    for (uint t = 1; t < threads; ++t) pool.emplace_back(worker, rd());
-    worker(rd());
-    for (auto& th : pool) th.join();
+    std::vector<uint> seeds(threads);
+    for (auto& seed : seeds) seed = rd();
+    hex_mt::run_parallel(threads, [&](unsigned t) { worker(seeds[t]); });
 
     uint best = 0;
     for (uint i = 1; i < n * n; ++i)
@@ -112,6 +129,9 @@ struct HexMachineAlphaZero : HexMachineEngine
     auto move = az::to_board_move(n, best, machine_player_id);
     board_row = move[0];
     board_column = move[1];
+    // Children store values from the root player's point of view
+    last_info.win_chance = visits ? 0.5 * (value_sum / visits + 1.0) : -1.0;
+    last_info.simulations = visits;
 
     auto stop{std::chrono::high_resolution_clock::now()};
     if (!quiet_mode)

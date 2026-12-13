@@ -5,6 +5,8 @@ hex
 alphazero_train
 alphazero_oracle
 Tests/test_alphazero
+Web/site/
+Web/test_web
 .build_flags
 
 # Statistics written by ./hex (keep the ones added on purpose)

@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hex: play against Monte Carlo, MCTS and AlphaZero</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22%3E%3Cpolygon points=%2250,4 90,27 90,73 50,96 10,73 10,27%22 fill=%22%231d5fd1%22/%3E%3Ccircle cx=%2250%22 cy=%2250%22 r=%2222%22 fill=%22%23d1302b%22/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Hex</h1>
+  <p class="tagline">Blue joins <span class="blue">West and East</span>,
+    Red joins <span class="red">North and South</span>. Blue starts.</p>
+</header>
+
+<main>
+  <section class="controls" aria-label="Game settings">
+    <label>Board
+      <select id="size">
+        <option value="4">4 × 4</option>
+        <option value="5">5 × 5</option>
+        <option value="6">6 × 6</option>
+        <option value="7" selected>7 × 7</option>
+        <option value="8">8 × 8</option>
+        <option value="9">9 × 9</option>
+        <option value="11">11 × 11</option>
+      </select>
+    </label>
+    <label><span class="blue">Blue</span>
+      <select id="player0" class="player">
+        <option>Human</option>
+        <option>Dummy</option>
+        <option>MC</option>
+        <option>MCTS</option>
+        <option>AlphaZero</option>
+      </select>
+    </label>
+    <label><span class="red">Red</span>
+      <select id="player1" class="player">
+        <option>Human</option>
+        <option>Dummy</option>
+        <option>MC</option>
+        <option selected>MCTS</option>
+        <option>AlphaZero</option>
+      </select>
+    </label>
+    <label>Thinking time
+      <select id="time">
+        <option value="200">0.2 s</option>
+        <option value="500">0.5 s</option>
+        <option value="1000" selected>1 s</option>
+        <option value="2000">2 s</option>
+        <option value="5000">5 s</option>
+      </select>
+    </label>
+    <div class="buttons">
+      <button id="new">New game</button>
+      <button id="undo">Undo</button>
+      <button id="pause" hidden>Pause</button>
+    </div>
+  </section>
+
+  <section class="board-area">
+    <svg id="board" role="img" aria-label="Hex board"></svg>
+    <p id="status" aria-live="polite"></p>
+    <p id="info"></p>
+  </section>
+</main>
+
+<footer>
+  <p>The engines of <a href="https://github.com/CL-BZH/hex-ai">CL-BZH/hex-ai</a>
+    (C++), compiled to WebAssembly and running in your browser, on one
+    thread. <b>MC</b>: Monte Carlo playouts. <b>MCTS</b>: Monte Carlo tree
+    search. <b>AlphaZero</b>: tree search guided by a trained network (boards
+    4, 5, 7 and 9). <b>Dummy</b>: random moves.</p>
+</footer>
+
+<script type="module" src="app.mjs"></script>
+</body>
+</html>

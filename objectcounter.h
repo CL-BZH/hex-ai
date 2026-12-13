@@ -1,7 +1,7 @@
 #ifndef OBJECTCOUNTER_H
 #define OBJECTCOUNTER_H
 
-#include <mutex>
+#include "hex_threads.h"
 
 // Simple counter to track the number of object created
 struct ObjectCounter
@@ -35,7 +35,7 @@ struct ObjectCounter
   }
 
 private:
-  std::mutex mu;
+  hex_mt::mutex mu;
   unsigned int count;
 };
 

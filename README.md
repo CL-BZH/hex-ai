@@ -77,7 +77,7 @@ In a terminal the plain version draws the stones in color: Blue in blue, Red in 
 ![ncurses_board_example](./Images/ncurses_board_example.png "With ncurses")
 
 > **Note**:
-The code for the **User Interface** is in `hex_ui.h`.
+The code for the **User Interface** is in `hex_ui.h`. The game can also be played in a web browser, see [In a Browser](#in-a-browser).
 
 ## To Play
 Everything is set on the command line (see [Command Line Options](#command-line-options) below, or `./hex -h`); without options, `./hex` starts a game between two human players on a 7x7 board.
@@ -205,6 +205,26 @@ In quiet mode, the program collects detailed statistics about engine performance
 
 Below is a screen record of a party on a 9x9 board with the machine playing against itself with the 2 engines being objects of type `HexMachineMcIA`.  
 ![video](./Video/screen_record_hex9.gif)
+
+## In a Browser
+The engines also run in a web page, compiled to WebAssembly: <https://cl-bzh.github.io/hex-ai/> (published by the workflow `.github/workflows/web.yml` at every push to `main`). Choose the board size, who plays Blue and Red (a human, Dummy, MC, MCTS or AlphaZero, so a human against an engine, two humans, or two engines) and the engines' thinking time; click a cell to play. After each engine move, the page gives the engine's estimated chance of winning and the number of simulations (playouts for MC) it ran. AlphaZero plays on the board sizes it has a model for: 4, 5, 7 and 9.
+
+![web_page](./Images/web_page.png "The web page: a human (Blue) against AlphaZero (Red) on 7x7")
+
+In the browser the engines run on a single thread, so they search less than `./hex` with several threads: in one second, about 80 000 MCTS simulations and 13 000 MC playouts on an empty 9x9 board, and for AlphaZero about 3 000 simulations on 5x5, 200 on 7x7 and 75 on 9x9 (one network evaluation per simulation).
+
+To build and test it locally (needs [Zig](https://ziglang.org)'s C++ compiler, `pip install ziglang`, and Node):
+```bash
+make web-test                       # builds Web/site/ and runs the tests
+python3 -m http.server -d Web/site  # then open http://localhost:8000
+```
+The files are in `Web/`:
+- `hex_web.cpp`: the functions the page calls (new game, play, engine move, undo, board, model loading).
+- `build.sh`: compiles it with the engines to `hex.wasm` (WASI, no threads: `HEX_SINGLE_THREAD`, no files: `HEX_NO_FILES`) and copies the page and the models into `Web/site/`.
+- `hex_engine.mjs`: loads `hex.wasm` with the few system functions it needs (clock, random numbers, console output).
+- `worker.mjs`: runs the engines in a Web Worker, so that the page stays responsive while an engine thinks.
+- `index.html`, `style.css`, `app.mjs`: the page, the board (SVG) and the game.
+- `test_web.cpp` (native) and `test_wasm.mjs` (Node, on `hex.wasm`): games between all the engines, checking the rules, the winning path and undo.
 
 ## Code Explanations
 The code for the colored graph I use in this project can be found in my repository [Undirected-Graph-Algorithms](https://github.com/CL-BZH/Undirected-Graph-Algorithms).  

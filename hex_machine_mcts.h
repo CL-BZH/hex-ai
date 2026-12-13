@@ -20,7 +20,7 @@ struct MCTSNode
   std::atomic<bool> fully_expanded;
   std::vector<std::array<uint, 2>> untried_moves;
 
-  std::mutex node_mutex;
+  hex_mt::mutex node_mutex;
 
   MCTSNode(uint row = UINT_MAX, uint col = UINT_MAX, uint player = blue_player,
            MCTSNode* parent_node = nullptr)
@@ -174,7 +174,10 @@ struct HexMachineMCTS : HexMachineEngine
     {
       if (find_winning_move(board, available_pos, board_row, board_column,
                             machine_player_id))
+      {
+        last_info = MoveInfo{1.0, 0};  // winning move, no search needed
         return;
+      }
     }
 
     uint iterations = get_number_iterations(board);
@@ -203,6 +206,8 @@ struct HexMachineMCTS : HexMachineEngine
 
     board_row = best_child->board_row;
     board_column = best_child->board_column;
+    last_info.win_chance = root->win_rate();
+    last_info.simulations = root->visits.load();
 
     auto stop{std::chrono::high_resolution_clock::now()};
 
@@ -363,21 +368,13 @@ private:
     uint iterations_per_thread = iterations / threads;
     uint remainder = iterations % threads;
 
-    std::vector<std::thread> spawned_threads;
-    for (uint t = 0; t < threads; ++t)
-    {
-      uint thread_iterations = iterations_per_thread;
-      if (t < remainder) ++thread_iterations;
-
-      spawned_threads.push_back(std::thread(&HexMachineMCTS::worker_thread,
-                                            this, board, player_id,
-                                            thread_iterations));
-    }
-
-    for (auto& thread : spawned_threads)
-    {
-      thread.join();
-    }
+    hex_mt::run_parallel(threads,
+                         [&](unsigned t)
+                         {
+                           uint thread_iterations = iterations_per_thread;
+                           if (t < remainder) ++thread_iterations;
+                           worker_thread(board, player_id, thread_iterations);
+                         });
   }
 
   void worker_thread(HexBoard board, uint player_id, uint iterations)
@@ -482,7 +479,7 @@ private:
   ExpandResult try_expand(MCTSNode* node, HexBoard& board, uint player_id,
                           std::mt19937& gen)
   {
-    std::lock_guard<std::mutex> lock(node->node_mutex);
+    hex_mt::lock_guard<hex_mt::mutex> lock(node->node_mutex);
 
     // Initialize untried moves if this is the first time
     if (node->untried_moves.empty() && node->children.empty())

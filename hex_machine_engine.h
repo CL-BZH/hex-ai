@@ -6,12 +6,11 @@
 #include <atomic>
 #include <chrono>
 #include <cstring>
-#include <mutex>
-#include <thread>
 
 #include "graph.h"
 #include "hex_board.h"
 #include "hex_statistics.h"
+#include "hex_threads.h"
 
 enum class MachineType
 {
@@ -174,6 +173,19 @@ struct HexMachineEngine
   virtual void get_position(HexBoard& board, uint& row, uint& column,
                             uint machine_player_id) = 0;
 
+  // What the engine estimated for its last move (for a user interface): its
+  // chance of winning in [0, 1] (negative if it gives none) and the number of
+  // simulations, playouts or runs it used (0 if none)
+  struct MoveInfo
+  {
+    double win_chance{-1.0};
+    unsigned long simulations{0};
+  };
+  MoveInfo last_move_info() const
+  {
+    return last_info;
+  }
+
   // Give the engine a name (must not contain '_', see HexStatistics)
   void set_label(const std::string& name)
   {
@@ -230,11 +242,14 @@ protected:
   // Optional name given by the user (see get_name())
   std::string label;
 
+  // Set by get_position() (see last_move_info())
+  MoveInfo last_info;
+
   // Structure for the stats
   struct Stats
   {
     // Protect mutual access to shared data
-    std::mutex stats_mutex;
+    hex_mt::mutex stats_mutex;
 
     void lock()
     {
